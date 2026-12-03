@@ -10,7 +10,15 @@ Windows may warn that the app is from an unknown publisher, because it isn't cod
 
 `Shardloom.exe` also works from a terminal: `Shardloom.exe new`, `edit`, `render`, `pack` and the rest, the same as on Linux. See the README.
 
-## New in this version: Tape erase
+## New in this version: Colour delay
+
+For the slow and quiet parts of a song, on the desktop and on phones: **Colour delay**, in the **Shard timing** panel.
+
+- When the music goes quiet, the layers give way to one shard played slowly, with its red, green and blue channels taken from frames apart: red first, green 10 frames later and blue 10 frames after that. Whatever moves splits into its colours; whatever holds still lines up in true colour.
+- When the music picks up again, the picture crosses back to the layers and their effects over a beat.
+- **Quiet below** sets how quiet a passage must be, and **speed**, **frames apart**, **hold each shard** and **colour order** shape the look. It's off unless you tick it, so existing projects look the same, and renders match the preview from any point.
+
+## Tape erase (0.12)
 
 A new **Analog** shard effect, on the desktop and on phones: **Tape erase**, the look of worn, half-erased videotape.
 
