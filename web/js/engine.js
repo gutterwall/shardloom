@@ -7,6 +7,7 @@ import { Step } from "./project.js";
 import { rand, pmod, pyround } from "./rand.js";
 import { EVENTS, LAYER, Scheduler, layerStrikes, setting } from "./events.js";
 import * as visuallib from "./visuals.js";
+import { Prism } from "./prism.js";
 
 export class Engine {
   // shards: [{id, frames, energy, source_id}], analysis: an Analysis.
@@ -23,6 +24,7 @@ export class Engine {
     this.fill = false;
     this.punch = {};
     this.events = new Scheduler(this);
+    this.prism = new Prism(this);
     this._visualMusic = null;     // [seed, start, what its steps heard], as sequencer.Engine
     this.retime();
   }
@@ -37,6 +39,7 @@ export class Engine {
     this.analysis = a;
     this._palettes = [];
     this.events.reset();
+    this.prism.reset();
     this._visualMusic = null;
     this.reset();
   }
@@ -321,7 +324,8 @@ export class Engine {
     const bar = Math.floor(Math.max(0, this.beats(t)) / 4);
     const palette = p.palettes.length ? p.palettes[this.paletteIndex(bar) % p.palettes.length] : fxlib.PALETTES[0];
     const [pi] = this.patternForStep(g);
-    return { t, step: g, pattern: pi, lanes, master, palette, music, events: hits, visual: this.visual(hits, t) };
+    return { t, step: g, pattern: pi, lanes, master, palette, music, events: hits, visual: this.visual(hits, t),
+      prism: this.prism.state(t) };
   }
 
   // The visual striking at t (visuals.strike) and what each of its steps heard, or null.

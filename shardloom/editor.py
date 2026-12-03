@@ -30,6 +30,7 @@ from imgui_bundle import portable_file_dialogs as pfd
 
 from . import events, formats, library, visuals
 from . import pace as pacelib
+from . import prism as prismlib
 from .compose import Composer, Program
 from .media import AudioPlayer, MediaError, decode_audio
 from .sequencer import Project, Title, project_path, starter_project
@@ -1849,6 +1850,61 @@ class Editor:
                 label = pacelib.LABELS[pacelib.LENGTHS.index(beats)] if beats in pacelib.LENGTHS else f"{beats:g} beats"
                 imgui.text(f"{lane.name}: shard {shard}, {label}, play {min(play, plays)} of {plays}")
         p.pace = pace
+        self.colour_delay_section()
+
+    ORDER_LABELS = {"rgb": "red, green, blue", "rbg": "red, blue, green", "grb": "green, red, blue",
+                    "gbr": "green, blue, red", "brg": "blue, red, green", "bgr": "blue, green, red"}
+
+    def colour_delay_section(self) -> None:
+        """Colour delay (prism.py), at the end of the Shard timing window."""
+        p = self.project
+        s = prismlib.settings(p)
+        imgui.separator_text("Colour delay")
+        _, s["on"] = imgui.checkbox("Colour delay in quiet passages", bool(s["on"]))
+        imgui.push_style_color(imgui.Col_.text, imgui.get_style_color_vec4(imgui.Col_.text_disabled))
+        imgui.text_wrapped("When the music goes quiet, one shard plays slowly with its red, green and blue a few "
+                           "frames apart: whatever moves splits into its colours, and whatever holds still lines up "
+                           "in true colour. When the music picks up, the layers and their effects come back.")
+        imgui.pop_style_color()
+        if not s["on"]:
+            imgui.begin_disabled()
+        w = imgui.get_content_region_avail().x * 0.6
+        imgui.set_next_item_width(w)
+        _, below = imgui.slider_float("quiet below", float(s["below"]), 0.0, 1.0, "%.2f")
+        s["below"] = round(below, 2)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("The music intensity (averaged over a bar) under which a passage counts as quiet.")
+        imgui.set_next_item_width(w)
+        _, slow = imgui.slider_float("speed##prism", float(s["slow"]), 0.05, 1.0, f"{s['slow'] * 100:.0f}%%")
+        s["slow"] = round(slow, 2)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How fast the shard plays: 25% is a quarter of its speed.")
+        imgui.set_next_item_width(w)
+        _, s["gap"] = imgui.slider_int("frames apart", int(s["gap"]), 1, 30)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How many frames each colour runs behind the one before it.")
+        imgui.set_next_item_width(w)
+        holds = prismlib.HOLDS
+        k = holds.index(s["hold"]) if s["hold"] in holds else 2
+        changed, k = imgui.combo("hold each shard", k, [f"{h} beats" for h in holds])
+        if changed or s["hold"] not in holds:
+            s["hold"] = holds[k]
+        imgui.set_next_item_width(w)
+        orders = prismlib.ORDERS
+        _, k = imgui.combo("colour order", orders.index(s["order"]), [self.ORDER_LABELS[o] for o in orders])
+        s["order"] = orders[k]
+        if imgui.button("Reset##prism"):
+            s = {**prismlib.default_prism(), "on": s["on"]}
+        if not s["on"]:
+            imgui.end_disabled()
+        elif self.player:
+            e = self.player.engine
+            t = self.player.t if self.mode == "Perform" else self.program().song_time(self.T)
+            if t is not None:
+                now = e.prism.amount(t, s)
+                what = "colour delay" if now >= 1.0 else "crossing over" if now > 0.0 else "the layers"
+                imgui.text(f"Now: {what} (music intensity {e.analysis.at(t).get('intensity', 0.0):.2f})")
+        p.prism = s
 
     # ---- the instrument's windows ------------------------------------------
 

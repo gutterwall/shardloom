@@ -135,7 +135,9 @@ def states(engine, times):
                               for l in st.lanes],
                     "master": sorted(st.master.items()), "palette": st.palette,
                     "events": sorted((k, [round(x, 9) for x in v]) for k, v in st.events.items()),
-                    "visual": visual_of(st.visual)})
+                    "visual": visual_of(st.visual),
+                    "prism": st.prism and {"amount": round(st.prism["amount"], 9),
+                                           "frames": [list(f) for f in st.prism["frames"]]}})
     return out
 
 
@@ -160,7 +162,8 @@ return arg.times.map(t => {
           events: sorted(st.events).map(([k, v]) => [k, v.map(x => Math.round(x * 1e9) / 1e9)]),
           visual: st.visual ? {...Object.fromEntries(Object.entries(st.visual).filter(([k]) => k !== "music")),
                                heard: st.visual.music.length, last: st.visual.music[st.visual.music.length - 1]}
-                            : null};
+                            : null,
+          prism: st.prism ? {amount: Math.round(st.prism.amount * 1e9) / 1e9, frames: st.prism.frames} : null};
 });
 """
 
@@ -180,6 +183,8 @@ def compare_engine(page, analysed, project: Project, times):
                       for a, b, c, d in w["lanes"]]
         w["master"] = [(k, pytest.approx(v)) for k, v in w["master"]]
         w["events"] = [(k, pytest.approx(v, abs=1e-6)) for k, v in w["events"]]
+        if w["prism"]:
+            w["prism"]["amount"] = pytest.approx(w["prism"]["amount"], abs=1e-6)
         if w["visual"]:
             w["visual"] = {k: pytest.approx(v, abs=1e-6) if isinstance(v, (float, list)) else v
                            for k, v in w["visual"].items()}
@@ -203,6 +208,65 @@ def test_shard_effects_and_timing_match(page, analysed):
     p.palette_mode = "bars"
     p.palette_bars = 1
     compare_engine(page, analysed, p, [i * 0.04 for i in range(280)])
+
+
+def test_colour_delay_matches(page, analysed):
+    from shardloom import prism as prismlib
+
+    p = starter_project("", "pool", 3, seed=13)
+    p.prism = {**prismlib.default_prism(), "on": True, "below": 0.5, "hold": 2, "gap": 7, "order": "gbr"}
+    times = [i * 0.05 for i in range(500)]
+    compare_engine(page, analysed, p, times)
+    seen = [st.prism for t in times if (st := Engine(p, shards(), analysed[0]).state(t)).prism]
+    assert seen and any(s["amount"] >= 1 for s in seen)
+    compare_engine(page, analysed, p, [13.3, 4.1, 22.0, 9.95])
+
+
+def test_colour_delay_draws_the_same_picture(page):
+    """The phone takes each colour from its own frame and crosses over as the desktop does."""
+    from shardloom import fx as fxlib
+    from shardloom.renderer import Renderer, headless_context
+    from shardloom.sequencer import FrameState, LaneState, Voice
+
+    try:
+        ctx = headless_context()
+    except Exception as e:
+        pytest.skip(f"no headless OpenGL: {e}")
+
+    class Frames:
+        width, height = 64, 36
+
+        def frame(self, shard, index):
+            img = np.zeros((36, 64, 3), np.uint8)
+            img[:, : 8 + 4 * index] = (200, 120 + shard * 40, 60)
+            return img
+
+    for amount in (1.0, 0.4):
+        prism = {"amount": amount, "frames": [[1, 3], [0, 7], [2, 1]]}
+        r = Renderer(ctx, 64, 36, Frames())
+        st = FrameState(1.0, 0, 0, [LaneState(Voice(0, 0, 0, 0.0, 99.0, 1.0, False, 0, {}), 5, {}, 1.0, "normal")],
+                        {}, fxlib.PALETTES[0], {"beat_phase": 0.2}, {}, None, prism)
+        r.render(st)
+        want = r.read().astype(int)
+        got = js(page, """
+            const c = document.createElement("canvas");
+            const frames = {get: (shard, index) => { const k = document.createElement("canvas"); k.width = 64;
+                k.height = 36; const g = k.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 64, 36);
+                g.fillStyle = `rgb(200,${120 + shard * 40},60)`; g.fillRect(0, 0, 8 + 4 * index, 36); return k; }};
+            const r = new m.renderer.Renderer(c, 64, 36, frames);
+            const state = {t: 1, step: 0, pattern: 0, palette: m.fx.PALETTES[0], music: {beat_phase: 0.2},
+                lanes: [{voice: {shard: 0, step: 0}, frame: 5, fx: {}, opacity: 1, blend: "normal", strike: {}}],
+                master: {}, events: {}, visual: null, prism: arg};
+            r.render(state);
+            const gl = r.gl, px = new Uint8Array(64 * 36 * 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, r.out[r._out].fbo);
+            gl.readPixels(0, 0, 64, 36, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            return {error: gl.getError(), px: Array.from(px)};""", prism)
+        assert got["error"] == 0
+        web = np.flipud(np.array(got["px"], np.int64).reshape(36, 64, 4)[..., :3])
+        assert len({tuple(x) for x in want[18]}) >= 3, amount
+        assert np.abs(web - want).mean() < 3, (amount, np.abs(web - want).mean())
+    ctx.release()
 
 
 def test_lens_and_mirror_match(page, analysed):

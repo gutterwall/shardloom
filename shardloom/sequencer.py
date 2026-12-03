@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import fx as fxlib
 from . import pace as pacelib
+from . import prism as prismlib
 from . import visuals as visuallib
 from .events import EVENTS, LAYER, Scheduler, layer_strikes
 
@@ -179,6 +180,8 @@ class Project:
     shard_fx: dict[str, dict] = field(default_factory=dict)
     # Shard timing (pace.py): hold each layer on a shard for beats at a time instead of the sequencer's cuts.
     pace: dict = field(default_factory=pacelib.default_pace)
+    # Colour delay (prism.py): in quiet passages, one slow shard with its red, green and blue a few frames apart.
+    prism: dict = field(default_factory=prismlib.default_prism)
 
     # ---- files ---------------------------------------------------------
 
@@ -336,6 +339,8 @@ class FrameState:
     # The MilkDrop-style visual striking now (visuals.strike), with "music": what each of its steps so far heard
     # (visuals.music_at), or None.
     visual: dict | None = None
+    # The colour delay (prism.Prism.state): {"amount": 0..1, "frames": [(shard, frame) of red, green, blue]}, or None.
+    prism: dict | None = None
 
 
 class Engine:
@@ -354,6 +359,7 @@ class Engine:
         self.punch: dict[str, float] = {}
         self.recording = False
         self.events = Scheduler(self)
+        self.prism = prismlib.Prism(self)
         self._visual_music: tuple[float, float, list] | None = None   # (seed, start, what its steps heard)
         self.retime()
 
@@ -368,6 +374,7 @@ class Engine:
         # (palette index, intensity level) of each bar from the start.
         self._palettes: list[tuple[int, int]] = []
         self.events.reset()
+        self.prism.reset()
         self._visual_music = None
         self.reset()
 
@@ -655,7 +662,7 @@ class Engine:
         bar = int(math.floor(max(0.0, self.beats(t)) / 4))
         palette = p.palettes[self.palette_index(bar) % len(p.palettes)] if p.palettes else fxlib.PALETTES[0]
         pi, _ = self.pattern_for_step(g)
-        return FrameState(t, g, pi, lanes, master, palette, music, hits, self.visual(hits, t))
+        return FrameState(t, g, pi, lanes, master, palette, music, hits, self.visual(hits, t), self.prism.state(t))
 
     def visual(self, hits: dict, t: float) -> dict | None:
         """The visual striking at t (visuals.strike) and what each of its steps heard, or None."""
