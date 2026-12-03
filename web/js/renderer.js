@@ -10,6 +10,14 @@ import { renderTitle } from "./titles.js";
 // The One layer shard effects' uniforms in shaders.EFFECTS, besides lens_rgb (events.layerStrikes).
 const LAYER_UNIFORMS = ["lens", "fold", "fold_style", "fold_segments", "fold_zoom", "fold_turn", "fold_leaves", "fold_seed"];
 
+// What a frame state is playing, for the pool to decode ahead: [shard, frame, direction] of each layer, and of the
+// colour delay's channels.
+export function playingFrames(state) {
+  const out = state.lanes.filter(l => l.voice).map(l => [l.voice.shard, l.frame, l.voice.reverse ? -1 : 1]);
+  if (state.prism) for (const [shard, frame] of state.prism.frames) out.push([shard, frame, 1]);
+  return out;
+}
+
 class Prog {
   constructor(gl, fragment) {
     this.gl = gl;
@@ -82,6 +90,7 @@ export class Renderer {
     this.overlay = new Prog(gl, shaders.OVERLAY);
     this.visualWarp = new Prog(gl, shaders.VISUAL_WARP);
     this.visualComp = new Prog(gl, shaders.VISUAL_COMP);
+    this.prism = new Prog(gl, shaders.PRISM);
     this.present = new Prog(gl, `#version 300 es
 precision highp float;
 uniform sampler2D tex;
@@ -117,6 +126,9 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
     this.visualKey = null;
     this.visualSteps = 0;
     this.visual = this.target();
+    // The colour delay's red, green and blue shard frames, and which "shard:frame" each holds.
+    this.prismInputs = null;
+    this.prismUploaded = [null, null, null];
   }
 
   texture(w, h, data = null) {
@@ -251,8 +263,40 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
     this.draw(target);
   }
 
+  // The colour delay over base (prism.Prism.state), into the output that is not current, which then is.
+  runPrism(base, prism) {
+    if (!this.prismInputs) this.prismInputs = [0, 1, 2].map(() => this.texture(1, 1, new Uint8Array(4)));
+    prism.frames.forEach(([shard, frame], c) => {
+      const key = `${shard}:${frame}`;
+      if (this.prismUploaded[c] === key) return;
+      const img = this.frames.get(shard, frame);
+      // Not decoded yet: keep the frame this channel had.
+      if (img) {
+        this.upload(this.prismInputs[c], img);
+        this.prismUploaded[c] = key;
+      }
+    });
+    this._out ^= 1;
+    const p = this.prism.use();
+    this.bind(0, base);
+    ["red", "green", "blue"].forEach((name, c) => {
+      this.bind(c + 1, this.prismInputs[c]);
+      p.i(name, c + 1);
+    });
+    p.i("base", 0);
+    p.f("crop", ...this.crop(this.prismInputs[0]));
+    p.f("amount", Math.min(1, prism.amount));
+    this.draw(this.out[this._out]);
+  }
+
   // The sequencer's picture for a frame state; returns its texture.
   render(state) {
+    const prism = state.prism || null;
+    if (prism && prism.amount >= 1) {
+      // A quiet passage: only the colour delay shows.
+      this.runPrism(this.black, prism);
+      return this.out[this._out].tex;
+    }
     let [a, b] = this.accum;
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, a.fbo);
@@ -325,7 +369,9 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
     const steps = (state.music.beat_phase || 0) * 4;
     m.f("step_phase", steps - Math.floor(steps));
     this.draw(cur);
-    return cur.tex;
+    // Crossing over between the layers and the colour delay.
+    if (prism) this.runPrism(cur.tex, prism);
+    return this.out[this._out].tex;
   }
 
   titleTexture(title, card) {
@@ -383,7 +429,10 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
   needs(engine, program, T) {
     const t = program.songTime(T);
     if (t === null) return [];
-    return engine.state(t).lanes.filter(l => l.voice && l.opacity > 0).map(l => [l.voice.shard, l.frame]);
+    const state = engine.state(t);
+    const out = state.prism && state.prism.amount >= 1 ? []
+      : state.lanes.filter(l => l.voice && l.opacity > 0).map(l => [l.voice.shard, l.frame]);
+    return state.prism ? out.concat(state.prism.frames) : out;
   }
 
   dispose() {

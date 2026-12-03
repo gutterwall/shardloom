@@ -2,6 +2,7 @@
 
 import { PALETTES } from "./fx.js";
 import { defaultPace } from "./pace.js";
+import { defaultPrism } from "./prism.js";
 
 export const CHOICES = ["random", "bag", "no_repeat", "intensity"];
 
@@ -73,6 +74,7 @@ export function Project(o = {}) {
     tempo_scale: 1, lanes: [], patterns: [], song: [], master_fx: {}, modulations: [],
     palettes: PALETTES.map(p => [...p]), palette_mode: "intensity", palette_bars: 8, performance: [],
     sources: [], cut: defaultCut(), titles: [], output: defaultOutput(), shard_fx: {}, pace: defaultPace(),
+    prism: defaultPrism(),
     ...o,
   };
 }
@@ -96,6 +98,7 @@ export function fromDict(d) {
   p.cut = { ...defaultCut(), ...(d.cut || {}) };
   p.output = { ...defaultOutput(), ...(d.output || {}) };
   p.pace = { ...defaultPace(), ...(d.pace || {}) };
+  p.prism = { ...defaultPrism(), ...(d.prism || {}) };
   p.shard_fx = { ...(d.shard_fx || {}) };
   normalise(p);
   return p;

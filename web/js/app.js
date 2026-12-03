@@ -8,13 +8,14 @@ import * as fxlib from "./fx.js";
 import * as eventlib from "./events.js";
 import * as visuallib from "./visuals.js";
 import * as pacelib from "./pace.js";
+import * as prismlib from "./prism.js";
 import * as poollib from "./pool.js";
 import * as packlib from "./pack.js";
 import * as exporter from "./exporter.js";
 import { Analysis } from "./analysis.js";
 import { Engine } from "./engine.js";
 import { Program } from "./program.js";
-import { Renderer } from "./renderer.js";
+import { Renderer, playingFrames } from "./renderer.js";
 import { POSITIONS, FONTS } from "./titles.js";
 import { TrimEditor } from "./trim.js";
 import { Lane, Title, Modulation, Source, CHOICES, fromDict, normalise, starterProject, newSourceId, kindOf, sourceSpans } from "./project.js";
@@ -432,7 +433,7 @@ function loop(now) {
     S.needDraw = false;
     try {
       const state = S.renderer.frame(S.engine, S.program, S.T);
-      if (state) S.frames.prefetch(state.lanes.filter(l => l.voice).map(l => [l.voice.shard, l.frame, l.voice.reverse ? -1 : 1]));
+      if (state) S.frames.prefetch(playingFrames(state));
     } catch (e) {
       console.error(e);
     }
@@ -1100,7 +1101,49 @@ function TimingPanel() {
       const play = Math.floor((g - first) / every) + 1;
       const k = pacelib.LENGTHS.indexOf(beats);
       return html`<p>${lane.name}: shard ${shard}, ${k >= 0 ? pacelib.LABELS[k] : `${beats} beats`}, play ${Math.min(play, plays)} of ${plays}</p>`;
-    })}` : null}`;
+    })}` : null}
+    <${PrismSection} />`;
+}
+
+// ---- Colour delay (prism.js), at the end of the Shard timing tab ---------------------------------------------------
+
+const ORDER_LABELS = { rgb: "red, green, blue", rbg: "red, blue, green", grb: "green, red, blue",
+  gbr: "green, blue, red", brg: "blue, red, green", bgr: "blue, green, red" };
+
+function PrismSection() {
+  const p = S.project;
+  const s = prismlib.settings(p);
+  const set = () => { p.prism = s; changed(); };
+  const off = !s.on;
+  let now = null, intensity = null;
+  if (S.engine && S.program && s.on) {
+    const t = S.program.songTime(S.T);
+    if (t !== null) {
+      now = S.engine.prism.amount(t, s);
+      intensity = S.engine.analysis.at(t).intensity ?? 0;
+    }
+  }
+  return html`
+    <h2>Colour delay</h2>
+    <${Check} label="Colour delay in quiet passages" value=${s.on} on=${v => { s.on = v; set(); }} />
+    <p class="faint">When the music goes quiet, one shard plays slowly with its red, green and blue a few frames apart:
+      whatever moves splits into its colours, and whatever holds still lines up in true colour. When the music picks
+      up, the layers and their effects come back.</p>
+    <${Slider} label="quiet below" value=${s.below} disabled=${off} fmt=${pct} on=${v => { s.below = v; set(); }}
+      title="The music intensity (averaged over a bar) under which a passage counts as quiet." />
+    <${Slider} label="speed" value=${s.slow} min=${0.05} max=${1} step=${0.05} disabled=${off} fmt=${pct}
+      on=${v => { s.slow = v; set(); }} title="How fast the shard plays: 25% is a quarter of its speed." />
+    <${Slider} label="frames apart" value=${s.gap} min=${1} max=${30} step=${1} disabled=${off} fmt=${v => v}
+      on=${v => { s.gap = v; set(); }} title="How many frames each colour runs behind the one before it." />
+    <${Field} label="hold each shard"><${Select} value=${s.hold} disabled=${off}
+      options=${prismlib.HOLDS.map(h => [h, `${h} beats`])} on=${v => { s.hold = Number(v); set(); }} /></${Field}>
+    <${Field} label="colour order"><${Select} value=${s.order} disabled=${off}
+      options=${prismlib.ORDERS.map(o => [o, ORDER_LABELS[o]])} on=${v => { s.order = v; set(); }} /></${Field}>
+    <div class="row" style="margin-top:10px">
+      <button class="small" disabled=${off} onClick=${() => { p.prism = { ...prismlib.defaultPrism(), on: s.on }; changed(); }}>Reset</button>
+    </div>
+    ${now !== null ? html`<p>Now: ${now >= 1 ? "colour delay" : now > 0 ? "crossing over" : "the layers"}
+      (music intensity ${pct(intensity)})</p>` : null}`;
 }
 
 // ---- Titles -----------------------------------------------------------------------------------------------

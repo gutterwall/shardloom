@@ -208,6 +208,26 @@ void main() {
 }
 """
 
+# The colour delay (prism.py): red, green and blue each from its own shard frame (stored top row first, cropped to
+# the output's shape as EFFECTS does), mixed over the picture by amount.
+PRISM = """
+#version 330
+uniform sampler2D base;
+uniform sampler2D red;
+uniform sampler2D green;
+uniform sampler2D blue;
+uniform vec2 crop;
+uniform float amount;
+in vec2 uv;
+out vec4 color;
+void main() {
+    vec2 p = (uv - 0.5) * crop + 0.5;
+    p.y = 1.0 - p.y;
+    vec3 c = vec3(texture(red, p).r, texture(green, p).g, texture(blue, p).b);
+    color = vec4(mix(texture(base, uv).rgb, c, amount), 1.0);
+}
+"""
+
 # A title (straight alpha) over the picture, then the fade to black.
 OVERLAY = """
 #version 330

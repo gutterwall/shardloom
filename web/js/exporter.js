@@ -3,7 +3,7 @@
 
 import { Muxer, ArrayBufferTarget } from "../vendor/mp4-muxer.mjs";
 import { Engine } from "./engine.js";
-import { Renderer } from "./renderer.js";
+import { Renderer, playingFrames } from "./renderer.js";
 import { context } from "./audio.js";
 import * as formats from "./formats.js";
 
@@ -180,7 +180,7 @@ async function realtime(job, renderer, engine, fps, bitrate) {
         const st = program.songTime(T);
         if (st !== null) {
           const state = engine.state(st);
-          job.frames.prefetch(state.lanes.filter(l => l.voice).map(l => [l.voice.shard, l.frame, l.voice.reverse ? -1 : 1]));
+          job.frames.prefetch(playingFrames(state));
         }
         renderer.frame(engine, program, T);
         job.progress(Math.round(T * fps), Math.round(program.duration * fps));

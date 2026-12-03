@@ -51,10 +51,11 @@ class Renderer:
         self.events = ctx.program(vertex_shader=shaders.VERTEX, fragment_shader=shaders.EVENTS)
         self.visual_warp = ctx.program(vertex_shader=shaders.VERTEX, fragment_shader=shaders.VISUAL_WARP)
         self.visual_comp = ctx.program(vertex_shader=shaders.VERTEX, fragment_shader=shaders.VISUAL_COMP)
+        self.prism = ctx.program(vertex_shader=shaders.VERTEX, fragment_shader=shaders.PRISM)
         self.vao = {name: ctx.vertex_array(prog, [(quad, "2f", "pos")])
                     for name, prog in (("effects", self.effects), ("blend", self.blend), ("master", self.master),
                                        ("events", self.events), ("visual_warp", self.visual_warp),
-                                       ("visual_comp", self.visual_comp))}
+                                       ("visual_comp", self.visual_comp), ("prism", self.prism))}
         self._quad = quad
 
         def target():
@@ -79,16 +80,43 @@ class Renderer:
         self._visual_key = None
         self._visual_steps = 0
         self.visual = target()         # the visual, made ready to mix in
+        # The colour delay's red, green and blue shard frames, and which (shard, frame) each holds.
+        self.prism_inputs: list[moderngl.Texture] = []
+        self._prism_uploaded: list[tuple[int, int] | None] = [None, None, None]
 
     # ---- helpers -------------------------------------------------------
 
+    def _frame_texture(self) -> moderngl.Texture:
+        fw = getattr(self.frames, "width", self.width)
+        fh = getattr(self.frames, "height", self.height)
+        tex = self.ctx.texture((fw, fh), 3)
+        tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        return tex
+
+    def _prism(self, base: moderngl.Texture, prism: dict) -> None:
+        """The colour delay over base (prism.Prism.state), into the output that is not current, which then is."""
+        if not self.prism_inputs:
+            self.prism_inputs = [self._frame_texture() for _ in range(3)]
+        for c, (tex, key) in enumerate(zip(self.prism_inputs, prism["frames"])):
+            key = (int(key[0]), int(key[1]))
+            if self._prism_uploaded[c] != key:
+                tex.write(np.ascontiguousarray(self.frames.frame(*key)).tobytes())
+                self._prism_uploaded[c] = key
+        self._out ^= 1
+        self.out[self._out][1].use()
+        base.use(0)
+        prog = self.prism
+        for unit, (name, tex) in enumerate(zip(("red", "green", "blue"), self.prism_inputs), start=1):
+            tex.use(unit)
+            prog[name].value = unit
+        prog["base"].value = 0
+        prog["crop"].value = self._crop(self.prism_inputs[0])
+        prog["amount"].value = float(min(1.0, prism["amount"]))
+        self.vao["prism"].render(moderngl.TRIANGLE_STRIP)
+
     def _input(self, lane: int) -> moderngl.Texture:
         while len(self.inputs) <= lane:
-            fw = getattr(self.frames, "width", self.width)
-            fh = getattr(self.frames, "height", self.height)
-            tex = self.ctx.texture((fw, fh), 3)
-            tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
-            self.inputs.append(tex)
+            self.inputs.append(self._frame_texture())
             self._uploaded.append(None)
         return self.inputs[lane]
 
@@ -206,6 +234,12 @@ class Renderer:
     def render(self, state: FrameState) -> moderngl.Texture:
         ctx = self.ctx
         ctx.disable(moderngl.BLEND | moderngl.DEPTH_TEST)
+        prism = getattr(state, "prism", None)
+        if prism is not None and prism["amount"] >= 1.0:
+            # A quiet passage: only the colour delay shows.
+            self._prism(self.black, prism)
+            self.frame_count += 1
+            return self.out[self._out][0]
         a, b = self.accum
         a[1].use()
         ctx.clear(0.0, 0.0, 0.0)
@@ -256,8 +290,11 @@ class Renderer:
         steps = state.music.get("beat_phase", 0.0) * 4.0
         m["step_phase"].value = float(steps - np.floor(steps))
         self.vao["master"].render(moderngl.TRIANGLE_STRIP)
+        if prism is not None:
+            # Crossing over between the layers and the colour delay.
+            self._prism(cur[0], prism)
         self.frame_count += 1
-        return cur[0]
+        return self.out[self._out][0]
 
     @property
     def output(self) -> moderngl.Texture:

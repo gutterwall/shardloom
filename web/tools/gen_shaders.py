@@ -25,7 +25,7 @@ def es(source: str) -> str:
 
 def generate() -> str:
     lines = ["// Made by web/tools/gen_shaders.py from shardloom/shaders.py; do not edit by hand.", ""]
-    for name in ("VERTEX", "EFFECTS", "BLEND", "MASTER", "OVERLAY", "EVENTS", "VISUAL_WARP", "VISUAL_COMP"):
+    for name in ("VERTEX", "EFFECTS", "BLEND", "MASTER", "OVERLAY", "EVENTS", "VISUAL_WARP", "VISUAL_COMP", "PRISM"):
         lines.append(f"export const {name} = {json.dumps(es(getattr(shaders, name)))};")
         lines.append("")
     lines.append("// The visuals' numbers (shardloom/visuals.py).")
