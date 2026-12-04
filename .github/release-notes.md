@@ -10,7 +10,18 @@ Windows may warn that the app is from an unknown publisher, because it isn't cod
 
 `Shardloom.exe` also works from a terminal: `Shardloom.exe new`, `edit`, `render`, `pack` and the rest, the same as on Linux. See the README.
 
-## New in this version: Colour delay
+## New in this version: rgb delay, and effects the music switches on
+
+On the desktop and on phones.
+
+- **rgb delay** is now a regular effect, next to rgb split: put it on a step, a layer, every layer or the whole picture, or let the music move it. Each layer's red, green and blue come from frames a few apart, so whatever moves splits into its colours and whatever holds still stays in true colour. **Frames apart** (1 to 30) and **colour order** are under the whole-picture effects, shared with the Colour delay in Shard timing.
+- **Links can switch effects on.** Besides **moves**, a link can now **switch on when high / low**: the effect comes in while the music is above or below a level you set. **Tempo** is a new source (60 to 180 BPM), so an effect can come in only at fast tempos, or only at slow ones, as well as only at high or low energy, heavy bass and so on.
+- **Shard effects: only when.** Each shard effect can be kept to the parts of the song where the music is above or below a level: tape erase only in the slow songs, fireworks only when the energy is high.
+- **The Colour delay takeover** (Shard timing) can now be brought in by any source in either direction, not just quiet passages.
+
+Existing projects look the same: nothing new is on until you turn it on, and an older project's **quiet below** setting carries over.
+
+## Colour delay (0.13)
 
 For the slow and quiet parts of a song, on the desktop and on phones: **Colour delay**, in the **Shard timing** panel.
 
