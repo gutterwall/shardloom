@@ -2,7 +2,7 @@
 
 import { PALETTES } from "./fx.js";
 import { defaultPace } from "./pace.js";
-import { defaultPrism } from "./prism.js";
+import { defaultPrism, migrate as migratePrism } from "./prism.js";
 
 export const CHOICES = ["random", "bag", "no_repeat", "intensity"];
 
@@ -13,7 +13,9 @@ export const Lane = (o = {}) => ({ name: "Lane", blend: "normal", opacity: 1, ch
 
 export const Pattern = (o = {}) => ({ name: "A", length: 16, steps: [], ...o });
 
-export const Modulation = (o = {}) => ({ source: "bass", target: "master.zoom", amount: 0.3, ...o });
+// mode (fx.MODES): follow the source, or switch the effect on while the source is above / below level.
+export const Modulation = (o = {}) => ({ source: "bass", target: "master.zoom", amount: 0.3, mode: "follow", level: 0.5,
+  ...o });
 
 // A video or photo the pool is cut from; path is inside the project ("media/name").
 // ranges (videos): several parts to cut from, [[from, to], ...] (the trim editor); empty: start/end. With several,
@@ -98,7 +100,7 @@ export function fromDict(d) {
   p.cut = { ...defaultCut(), ...(d.cut || {}) };
   p.output = { ...defaultOutput(), ...(d.output || {}) };
   p.pace = { ...defaultPace(), ...(d.pace || {}) };
-  p.prism = { ...defaultPrism(), ...(d.prism || {}) };
+  p.prism = { ...defaultPrism(), ...migratePrism(d.prism) };
   p.shard_fx = { ...(d.shard_fx || {}) };
   normalise(p);
   return p;

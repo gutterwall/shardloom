@@ -45,7 +45,7 @@ Run `shardloom` with no arguments (or double-click `Shardloom.exe`) and make a n
   - **Format:** YouTube (720p, 1080p, 1440p, 4K, Shorts), Instagram (Reel/Story 9:16, feed 4:5, square, landscape), TikTok or a custom size; frame rate; quality; song section; fade in and out.
   - **Titles:** text and subtitle, at the start or end, over the picture or on their own card before or after the song. Each has a position, size, colour, font, shadow, fade, and a background colour or picture.
   - **Render:** render the current size, or several sizes one after the other into `renders/`.
-- **Shard effects** (beside Video settings, and in Perform too): effects that strike now and then across the whole picture, or on single layers.
+- **Shard effects** (beside Video settings, and in Perform too): effects that strike now and then across the whole picture, or on single layers. **when** limits one to the parts of the song where the music is above or below a level: only at a fast tempo, only in quiet passages and so on.
   - **Digital glitch:** datamosh, pixel sort, block corruption, slice tear.
   - **Analog:** VHS tracking, CRT, vertical roll, chroma bleed, tape erase (worn, half-erased tape: blocky snow eats in from the edges and fills the dark parts, with white dropouts and faded colour).
   - **Film:** film burn, light leak, film damage (scratches, dust, weave, flicker).
@@ -65,7 +65,7 @@ Run `shardloom` with no arguments (or double-click `Shardloom.exe`) and make a n
 
   Each has three sliders: **how often** it strikes, **pulse** (left: between the beats, middle: anywhere, right: on the beats and hits) and **strength**. **try** sets one off in the preview now. Strikes follow the project's seed, so a render matches the preview every time.
 - **Shard timing:** hold each layer on one shard for beats at a time instead of cutting on every sequencer step. Each layer plays a shard for a length (¼, ½, 1, 2, 4, 6 or 8 beats, picked by your weights), from the same frame **plays of each shard** times over (4 by default), then moves on to a new shard and length. **Speed** leans every length shorter or longer, and **faster when intense** makes the intense parts of the song change shards more often (and the calm parts less). The panel shows each length's chance right now and what each layer is playing.
-- **Colour delay** (in the Shard timing panel): in the quiet passages of the song, the layers give way to one shard played slowly (**speed**, a quarter by default) with its red, green and blue channels taken from frames apart: red first, green **frames apart** later (10 by default) and blue the same again after that (or another **colour order**). Whatever moves splits into its colours; whatever holds still lines up in true colour. A passage is quiet while the music's intensity, averaged over a bar, is under **quiet below**; each shard is held for **hold each shard** beats, calm ones most often. When the music picks up, the picture crosses back to the layers and their effects over a beat.
+- **Colour delay** (in the Shard timing panel): in the quiet passages of the song, the layers give way to one shard played slowly (**speed**, a quarter by default) with its red, green and blue channels taken from frames apart: red first, green **frames apart** later (10 by default) and blue the same again after that (or another **colour order**). Whatever moves splits into its colours; whatever holds still lines up in true colour. By default it takes over while the music's energy, averaged over a bar, is under 35%; **takes over when the** and **when it is** choose any other music source and direction instead (a slow or fast tempo, loud passages, heavy bass ...). Each shard is held for **hold each shard** beats, calm ones most often. When the passage ends, the picture crosses back to the layers and their effects over a beat. The same colour delay also works on the layers themselves as the **rgb_delay** effect (below), with the same **frames apart** and **colour order**.
 
 **Perform:** the instrument (sequencer, step editor, pool and music links), described below.
 
@@ -140,11 +140,11 @@ Patterns can be chained into a song, or switched live.
 **The clock** follows the song's tracked beats (or a fixed BPM grid), so cuts stay on the beat even when a live band drifts. The live view and the export use the same seed and step numbers, so they produce the same picture.
 
 **The music moves the picture.**
-- Links send bass, mid, high, level, onset, section intensity or the beat to any effect, on the master, all lanes or one lane.
+- Links send bass, mid, high, level, onset, section intensity (energy), the beat or the song's tempo to any effect, on the master, all lanes or one lane. A link either **moves** the effect with the music or **switches it on** while the music is above or below a level: an effect only at fast (or slow) tempos, only when the energy is high (or low) and so on. The tempo runs from 60 to 180 BPM.
 - The colour palette changes when the song moves between quiet, medium and loud sections (or every N bars).
 
 **Effects:**
-- On any layer or the master: zoom, shake, mirror, kaleido, pixelate, glitch, rgb_split, hue, saturate, bw, posterize, invert, scanlines, colorize (palette gradient map).
+- On any layer or the master: zoom, shake, mirror, kaleido, pixelate, glitch, rgb_split, hue, saturate, bw, posterize, invert, scanlines, colorize (palette gradient map), rgb_delay (colour delay: red, green and blue from frames a few apart, set by **frames apart** and **colour order** under the master effects; on the master it works on every layer).
 - On the master only: trails, flash, strobe.
 
 ## Playing live

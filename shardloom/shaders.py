@@ -22,6 +22,12 @@ uniform vec2 crop;          // the part of the source that covers the output's s
 uniform vec3 pal0, pal1, pal2;
 uniform float zoom, shake, mirror, kaleido, pixelate, glitch, rgb_split;
 uniform float hue, saturate, bw, posterize, invert, scanlines, colorize;
+// The colour delay (rgb_delay): the same picture one gap and two gaps before, and for red, green and blue which of
+// now (0), one gap (1) and two gaps (2) before each comes from.
+uniform float rgb_delay;
+uniform sampler2D delay1;
+uniform sampler2D delay2;
+uniform vec3 delay_order;
 // One layer shard effects (events.layer_strikes), 0 when off:
 uniform float lens;          // a single-colour lens over the layer, 0..1
 uniform vec3 lens_rgb;       // its colour
@@ -39,10 +45,20 @@ float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 
 vec2 wrap(vec2 p) { return 1.0 - abs(1.0 - mod(p, 2.0)); }   // mirrored repeat
 
+float channel(float which, float now, float one, float two) { return which < 0.5 ? now : which < 1.5 ? one : two; }
+
 vec3 fetch(vec2 p) {
     p = (wrap(p) - 0.5) * crop + 0.5;
     if (flip) p.y = 1.0 - p.y;
-    return texture(tex, p).rgb;
+    vec3 c = texture(tex, p).rgb;
+    if (rgb_delay > 0.0) {
+        vec3 one = texture(delay1, p).rgb;
+        vec3 two = texture(delay2, p).rgb;
+        vec3 d = vec3(channel(delay_order.r, c.r, one.r, two.r), channel(delay_order.g, c.g, one.g, two.g),
+                      channel(delay_order.b, c.b, one.b, two.b));
+        c = mix(c, d, rgb_delay);
+    }
+    return c;
 }
 
 vec3 hue_rotate(vec3 c, float a) {

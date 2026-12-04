@@ -136,6 +136,8 @@ def states(engine, times):
                     "master": sorted(st.master.items()), "palette": st.palette,
                     "events": sorted((k, [round(x, 9) for x in v]) for k, v in st.events.items()),
                     "visual": visual_of(st.visual),
+                    "delayed": [l.delayed and {"frames": [list(f) for f in l.delayed["frames"]],
+                                               "order": l.delayed["order"]} for l in st.lanes],
                     "prism": st.prism and {"amount": round(st.prism["amount"], 9),
                                            "frames": [list(f) for f in st.prism["frames"]]}})
     return out
@@ -163,12 +165,15 @@ return arg.times.map(t => {
           visual: st.visual ? {...Object.fromEntries(Object.entries(st.visual).filter(([k]) => k !== "music")),
                                heard: st.visual.music.length, last: st.visual.music[st.visual.music.length - 1]}
                             : null,
+          delayed: st.lanes.map(l => l.delayed),
           prism: st.prism ? {amount: Math.round(st.prism.amount * 1e9) / 1e9, frames: st.prism.frames} : null};
 });
 """
 
 
-def compare_engine(page, analysed, project: Project, times):
+def compare_engine(page, analysed, project: Project, times, tol: float | None = None):
+    """tol: an absolute tolerance on effect amounts, for switches whose soft edge magnifies the web's float32 curves."""
+    near = (lambda v: pytest.approx(v, abs=tol)) if tol else pytest.approx
     want_a, _ = analysed
     sh = shards()
     want = states(Engine(project, sh, want_a), times)
@@ -179,9 +184,9 @@ def compare_engine(page, analysed, project: Project, times):
         g["lanes"] = [[a, b, [tuple(x) for x in c], [tuple(x) for x in d]] for a, b, c, d in g["lanes"]]
         g["master"] = [tuple(x) for x in g["master"]]
         g["events"] = [tuple(x) for x in g["events"]]
-        w["lanes"] = [[a, b, [(k, pytest.approx(v)) for k, v in c], [(k, pytest.approx(v, abs=1e-9)) for k, v in d]]
+        w["lanes"] = [[a, b, [(k, near(v)) for k, v in c], [(k, pytest.approx(v, abs=1e-9)) for k, v in d]]
                       for a, b, c, d in w["lanes"]]
-        w["master"] = [(k, pytest.approx(v)) for k, v in w["master"]]
+        w["master"] = [(k, near(v)) for k, v in w["master"]]
         w["events"] = [(k, pytest.approx(v, abs=1e-6)) for k, v in w["events"]]
         if w["prism"]:
             w["prism"]["amount"] = pytest.approx(w["prism"]["amount"], abs=1e-6)
@@ -214,12 +219,86 @@ def test_colour_delay_matches(page, analysed):
     from shardloom import prism as prismlib
 
     p = starter_project("", "pool", 3, seed=13)
-    p.prism = {**prismlib.default_prism(), "on": True, "below": 0.5, "hold": 2, "gap": 7, "order": "gbr"}
+    p.prism = {**prismlib.default_prism(), "on": True, "level": 0.5, "hold": 2, "gap": 7, "order": "gbr"}
     times = [i * 0.05 for i in range(500)]
     compare_engine(page, analysed, p, times)
     seen = [st.prism for t in times if (st := Engine(p, shards(), analysed[0]).state(t)).prism]
     assert seen and any(s["amount"] >= 1 for s in seen)
     compare_engine(page, analysed, p, [13.3, 4.1, 22.0, 9.95])
+
+
+def test_triggers_and_the_colour_delay_effect_match(page, analysed):
+    from shardloom import fx as fxlib
+    from shardloom import prism as prismlib
+    from shardloom.sequencer import Modulation
+
+    p = starter_project("", "pool", 3, seed=17)
+    p.lanes[1].fx = {"rgb_delay": 0.6}
+    p.prism = {**prismlib.default_prism(), "gap": 9, "order": "grb"}
+    p.modulations += [Modulation("intensity", "master.rgb_delay", 0.8, "above", 0.45),
+                      Modulation("tempo", "all.hue", 0.5, "above", fxlib.tempo_value(100)),
+                      Modulation("level", "lane2.bw", 0.7, "below", 0.3)]
+    p.shard_fx = {"tear": {"rate": 0.9, "when": "intensity", "when_mode": "above", "when_level": 0.5},
+                  "visuals": {"rate": 1.0, "when": "level", "when_mode": "below", "when_level": 0.4},
+                  "fireworks": {"rate": 0.8, "when": "tempo", "when_mode": "below", "when_level": 0.9}}
+    times = [i * 0.05 for i in range(500)]
+    compare_engine(page, analysed, p, times, tol=1e-4)
+    sts = [Engine(p, shards(), analysed[0]).state(t) for t in times[::7]]
+    assert any(l.delayed for st in sts for l in st.lanes)
+    compare_engine(page, analysed, p, [13.3, 4.1, 22.0, 9.95], tol=1e-4)
+    # The takeover brought in by something else than a quiet passage.
+    p.prism = {**p.prism, "on": True, "source": "tempo", "mode": "above", "level": fxlib.tempo_value(90)}
+    compare_engine(page, analysed, p, times[::3], tol=1e-4)
+
+
+def test_colour_delay_effect_draws_the_same_picture(page):
+    """A layer's colour delay effect on the phone takes each colour from its own frame, as on the desktop."""
+    from shardloom import fx as fxlib
+    from shardloom.renderer import Renderer, headless_context
+    from shardloom.sequencer import FrameState, LaneState, Voice
+
+    try:
+        ctx = headless_context()
+    except Exception as e:
+        pytest.skip(f"no headless OpenGL: {e}")
+
+    class Frames:
+        width, height = 64, 36
+
+        def frame(self, shard, index):
+            img = np.zeros((36, 64, 3), np.uint8)
+            img[:, : 8 + 4 * index] = (200, 120 + shard * 40, 60 + shard * 50)
+            return img
+
+    for amount, order in ((1.0, "rgb"), (0.5, "bgr"), (1.0, "gbr")):
+        delayed = {"frames": [[1, 3], [2, 9]], "order": order}
+        r = Renderer(ctx, 64, 36, Frames())
+        st = FrameState(1.0, 0, 0, [LaneState(Voice(0, 0, 0, 0.0, 99.0, 1.0, False, 0, {}), 5, {"rgb_delay": amount},
+                                              1.0, "normal", {}, delayed)],
+                        {"rgb_delay": 0.3}, fxlib.PALETTES[0], {"beat_phase": 0.2}, {}, None, None)
+        r.render(st)
+        want = r.read().astype(int)
+        got = js(page, """
+            const c = document.createElement("canvas");
+            const frames = {get: (shard, index) => { const k = document.createElement("canvas"); k.width = 64;
+                k.height = 36; const g = k.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 64, 36);
+                g.fillStyle = `rgb(200,${120 + shard * 40},${60 + shard * 50})`; g.fillRect(0, 0, 8 + 4 * index, 36);
+                return k; }};
+            const r = new m.renderer.Renderer(c, 64, 36, frames);
+            const state = {t: 1, step: 0, pattern: 0, palette: m.fx.PALETTES[0], music: {beat_phase: 0.2},
+                lanes: [{voice: {shard: 0, step: 0}, frame: 5, fx: {rgb_delay: arg.amount}, opacity: 1, blend: "normal",
+                         strike: {}, delayed: arg.delayed}],
+                master: {rgb_delay: 0.3}, events: {}, visual: null, prism: null};
+            r.render(state);
+            const gl = r.gl, px = new Uint8Array(64 * 36 * 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, r.out[r._out].fbo);
+            gl.readPixels(0, 0, 64, 36, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            return {error: gl.getError(), px: Array.from(px)};""", {"amount": amount, "delayed": delayed})
+        assert got["error"] == 0
+        web = np.flipud(np.array(got["px"], np.int64).reshape(36, 64, 4)[..., :3])
+        assert len({tuple(x) for x in want[18]}) >= 3, order
+        assert np.abs(web - want).mean() < 3, (order, np.abs(web - want).mean())
+    ctx.release()
 
 
 def test_colour_delay_draws_the_same_picture(page):

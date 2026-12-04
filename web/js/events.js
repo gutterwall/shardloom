@@ -1,9 +1,12 @@
 // Shard effects: glitches, analog faults, film burns, fireworks and explosions that strike now and then,
 // Colour effects that follow the music, and One layer effects (lens, mirror) that land on layers instead of the
 // whole picture. As events.py on the desktop; settings in project.shard_fx[name]:
-//   rate 0..1 how often, sync -1..1 between / any / on the pulses, strength 0..1 how hard, and an effect's options.
+//   rate 0..1 how often, sync -1..1 between / any / on the pulses, strength 0..1 how hard, and an effect's options;
+//   when: "always", or a music source (fx.SOURCES) it strikes only while it is when_mode ("above" / "below")
+//   when_level: fast or slow tempo, high or low energy and so on.
 
 import { rand, pmod, pyround } from "./rand.js";
+import { SOURCES, holds } from "./fx.js";
 import { DEFAULT_OPTIONS as DEFAULT_VISUALS } from "./visuals.js";
 
 const E = (label, group, about, seconds, envelope, follows = "", bothWays = false, peak = 0.4, layer = false,
@@ -57,7 +60,7 @@ export const MIRROR_ZOOMS = ["middle", "edges", "none"];
 export const FLASHES = [1, 2, 4];                              // Colour flip flashes per beat
 
 export function defaultSetting() {
-  return { rate: 0, sync: 0, strength: 0.7 };
+  return { rate: 0, sync: 0, strength: 0.7, when: "always", when_mode: "above", when_level: 0.5 };
 }
 
 export function setting(project, name) {
@@ -169,11 +172,27 @@ export class Scheduler {
     // Effects drawn into the stack take turns (turns()): name -> [settings key, last step looked at, start steps].
     this.turnsBy = {};
     this.started = {};         // name -> when the strike at the last at() began (exactly)
+    this.sources = new Map();  // "source step" -> its value at the step's start
   }
 
   reset() {
     this.steps.clear();
     this.turnsBy = {};
+    this.sources.clear();
+  }
+
+  // Whether an effect with settings s may strike on step g: its when condition holds at the step's start.
+  allowed(s, g) {
+    const src = s.when ?? "always";
+    if (!SOURCES.includes(src)) return true;
+    const key = `${src} ${g}`;
+    let x = this.sources.get(key);
+    if (x === undefined) {
+      x = this.engine.source(src, this.step(g)[0]);
+      if (this.sources.size > 8192) this.sources.clear();
+      this.sources.set(key, x);
+    }
+    return holds(s.when_mode ?? "above", Number(s.when_level ?? 0.5), x);
   }
 
   // The steps up to now on which an effect that takes turns (the visuals) starts a strike: as any effect, but a new
@@ -181,14 +200,17 @@ export class Scheduler {
   turns(i, name, s, now) {
     const p = this.engine.project;
     const ev = EVENTS[name];
-    const key = JSON.stringify([p.seed, Number(s.rate), Number(s.sync)]);
+    const key = JSON.stringify([p.seed, Number(s.rate), Number(s.sync), s.when ?? "always", s.when_mode ?? "above",
+      Number(s.when_level ?? 0.5)]);
     let got = this.turnsBy[name];
     if (!got || got[0] !== key) got = [key, -1, []];
     const [, done, starts] = got;
     for (let g = done + 1; g <= now; g++) {
       const [t0, pulse] = this.step(g);
       if (starts.length && t0 < this.step(starts[starts.length - 1])[0] + ev.seconds) continue;
-      if (rand(p.seed, 7919, i, g) < chance(Number(s.rate), Number(s.sync), pulse, ev.peak)) starts.push(g);
+      if (rand(p.seed, 7919, i, g) < chance(Number(s.rate), Number(s.sync), pulse, ev.peak) && this.allowed(s, g)) {
+        starts.push(g);
+      }
     }
     this.turnsBy[name] = [key, Math.max(done, now), starts];
     return starts;
@@ -238,7 +260,8 @@ export class Scheduler {
         for (let g = now; g >= 0; g--) {
           const [t0, pulse] = this.step(g);
           if (t0 < t - ev.seconds) break;
-          if (t0 <= t && rand(p.seed, 7919, i, g) < chance(Number(s.rate), Number(s.sync), pulse, ev.peak)) {
+          if (t0 <= t && rand(p.seed, 7919, i, g) < chance(Number(s.rate), Number(s.sync), pulse, ev.peak)
+              && this.allowed(s, g)) {
             if (hit === null) hit = [t0, rand(p.seed, 104729, i, g)];
             if (!ev.follows) break;
             held = Math.max(held, envelope(ev.envelope, (t - t0) / ev.seconds));

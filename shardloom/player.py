@@ -23,6 +23,50 @@ PUNCH_KEYS = [("z", "invert"), ("x", "rgb_split"), ("c", "kaleido"), ("v", "stro
 METERS = ["bass", "mid", "high", "level", "onset", "intensity", "beat"]
 TARGETS = [f"master.{n}" for n in fxlib.ALL_FX] + [f"all.{n}" for n in fxlib.FX]
 CELL = 26
+SOURCE_NAMES = [fxlib.SOURCE_LABELS.get(s, s) for s in fxlib.SOURCES]
+ORDER_LABELS = {"rgb": "red, green, blue", "rbg": "red, blue, green", "grb": "green, red, blue",
+                "gbr": "green, blue, red", "brg": "blue, red, green", "bgr": "blue, green, red"}
+
+
+def level_text(source: str, value: float) -> str:
+    """A level of a source as shown: BPM for the tempo, a percentage for the rest (imgui format, % doubled)."""
+    if source == "tempo":
+        return f"{fxlib.tempo_bpm(value):.0f} BPM"
+    return f"{value * 100:.0f}%%"
+
+
+def crossing(source: str, mode: str, level: float, width: float) -> tuple[bool, str, float]:
+    """imgui: "above" / "below" and the level a source crosses. Returns (changed, mode, level)."""
+    tempo = source == "tempo"
+    names = ["faster than", "slower than"] if tempo else ["above", "below"]
+    imgui.set_next_item_width(width * 0.45)
+    ch1, k = imgui.combo("##mode", 1 if mode == "below" else 0, names)
+    imgui.same_line()
+    imgui.set_next_item_width(width * 0.55 - imgui.get_style().item_spacing.x)
+    ch2, v = imgui.slider_float("##level", float(level), 0.0, 1.0, level_text(source, float(level)))
+    if imgui.is_item_hovered():
+        imgui.set_tooltip("The song's tempo, 60 to 180 BPM." if tempo else "0% to 100% of the music's range.")
+    if tempo:
+        v = round(v * 120) / 120
+    return ch1 or ch2, ["above", "below"][k], round(v, 3)
+
+
+def delay_options(project, width: float) -> bool:
+    """imgui: the colour delay's frames apart and colour order (project.prism), shared by the rgb_delay effect and the
+    colour delay that takes over. Returns whether they changed."""
+    from . import prism as prismlib
+
+    s = prismlib.settings(project)
+    imgui.set_next_item_width(width)
+    ch1, gap = imgui.slider_int("frames apart", int(s["gap"]), 1, 30)
+    if imgui.is_item_hovered():
+        imgui.set_tooltip("How many frames each colour of the colour delay runs behind the one before it.")
+    imgui.set_next_item_width(width)
+    orders = prismlib.ORDERS
+    ch2, k = imgui.combo("colour order", orders.index(s["order"]), [ORDER_LABELS[o] for o in orders])
+    if ch1 or ch2:
+        project.prism = {**s, "gap": gap, "order": orders[k]}
+    return ch1 or ch2
 
 
 def V2(x, y):
@@ -614,12 +658,22 @@ class Player:
         for k, mod in enumerate(p.modulations):
             imgui.push_id(f"mod{k}")
             imgui.set_next_item_width(90)
-            ch, i = imgui.combo("##src", fxlib.SOURCES.index(mod.source) if mod.source in fxlib.SOURCES else 0, fxlib.SOURCES)
+            ch, i = imgui.combo("##src", fxlib.SOURCES.index(mod.source) if mod.source in fxlib.SOURCES else 0, SOURCE_NAMES)
             if ch:
                 mod.source = fxlib.SOURCES[i]
                 self.dirty = True
             imgui.same_line()
-            imgui.text("->")
+            tempo = mod.source == "tempo"
+            hows = ["moves", f"on when {'fast' if tempo else 'high'}", f"on when {'slow' if tempo else 'low'}"]
+            imgui.set_next_item_width(120)
+            ch, i = imgui.combo("##how", fxlib.MODES.index(mod.mode) if mod.mode in fxlib.MODES else 0, hows)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("moves: the effect follows the music.\non when ...: the effect switches on while the "
+                                  "music is above (or below) the level, such as a fast or slow tempo, or high or low "
+                                  "energy.")
+            if ch:
+                mod.mode = fxlib.MODES[i]
+                self.dirty = True
             imgui.same_line()
             targets = TARGETS + [f"lane{li}.{n}" for li in range(len(p.lanes)) for n in fxlib.FX]
             imgui.set_next_item_width(170)
@@ -636,6 +690,19 @@ class Player:
             imgui.same_line()
             if imgui.small_button("x"):
                 remove = k
+            if mod.mode in ("above", "below"):
+                imgui.indent(98)
+                imgui.text("level")
+                imgui.same_line()
+                imgui.set_next_item_width(200)
+                ch, v = imgui.slider_float("##lvl", float(mod.level), 0.0, 1.0, level_text(mod.source, float(mod.level)))
+                if imgui.is_item_hovered():
+                    imgui.set_tooltip(f"It switches on while the {fxlib.SOURCE_LABELS.get(mod.source, mod.source)} is "
+                                      f"{mod.mode} this.")
+                if ch:
+                    mod.level = round(round(v * 120) / 120 if mod.source == "tempo" else v, 3)
+                    self.dirty = True
+                imgui.unindent(98)
             imgui.pop_id()
         if remove is not None:
             del p.modulations[remove]
@@ -645,6 +712,9 @@ class Player:
             self.dirty = True
         if imgui.tree_node("Master effects"):
             self.fx_sliders(p.master_fx, "masterfx", fxlib.ALL_FX, "always on")
+            imgui.text_disabled("rgb_delay: red, green and blue from frames a few apart (on every layer).")
+            if delay_options(p, 200):
+                self.dirty = True
             imgui.tree_pop()
         imgui.end()
 

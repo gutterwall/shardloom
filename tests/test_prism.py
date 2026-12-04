@@ -96,13 +96,18 @@ def test_same_from_any_starting_point():
 
 
 def test_settings_are_kept_in_range_and_saved(tmp_path):
-    p = project(below=3, slow=0.0, gap=99, hold=0.2, order="xyz")
+    p = project(level=3, slow=0.0, gap=99, hold=0.2, order="xyz", source="nope", mode="sideways")
     s = prismlib.settings(p)
-    assert (s["below"], s["slow"], s["gap"], s["hold"], s["order"]) == (1.0, 0.05, 30, 1, "rgb")
+    assert (s["level"], s["slow"], s["gap"], s["hold"], s["order"]) == (1.0, 0.05, 30, 1, "rgb")
+    assert (s["source"], s["mode"]) == ("intensity", "below")
     p = project(gap=7, order="gbr")
     p.save(tmp_path)
     assert Project.load(tmp_path).prism == p.prism
     assert Project.from_dict({}).prism == prismlib.default_prism()
+    # 0.13 kept the quiet level as "below".
+    old = Project.from_dict({"prism": {"on": True, "below": 0.6, "gap": 4}})
+    assert old.prism == {**prismlib.default_prism(), "on": True, "level": 0.6, "gap": 4}
+    assert prismlib.settings(Project(prism={"on": True, "below": 0.2}))["level"] == 0.2
 
 
 def test_the_renderer_takes_each_colour_from_its_own_frame():

@@ -4,20 +4,26 @@ When the music picks up again, the layers and their effects come back.
 
 Settings, in Project.prism:
   on      bool
-  below   0..1      quiet below this music intensity
+  source  the music source (fx.SOURCES) that brings it in: "intensity" (the default), "tempo", "bass" ...
+  mode    "below" (quiet passages, slow tempos) or "above" (loud passages, fast tempos)
+  level   0..1      the level the source crosses (older projects kept it as "below")
   slow    0.05..1   how fast the shard plays (0.25: a quarter of its speed)
   gap     1..30     output frames between one channel and the next
   hold    beats     how long each shard is held before the next
   order   the channel that leads, then the next, then the last: "rgb" is red, green 10 frames later, blue 10 after that
 
 The quiet beats and the shards are worked out from the beat number alone, so a render is the same from any point,
-and Liveshard can use it live. A beat is quiet when the music's intensity, averaged over it and the three beats before,
-is below the setting; the picture crosses over to (or back from) the colour delay over a beat.
+and Liveshard can use it live. A beat brings it in when the source, averaged over it and the three beats before, is
+below (or above) the level; the picture crosses over to (or back from) the colour delay over a beat.
+
+The frames apart and the colour order are also the rgb_delay effect's (fx.FX), which works on the layers.
 """
 
 from __future__ import annotations
 
 import math
+
+from . import fx as fxlib
 
 ORDERS = ["rgb", "rbg", "grb", "gbr", "brg", "bgr"]
 HOLDS = [2, 4, 8, 16, 32]
@@ -25,13 +31,27 @@ LOOK = 4                    # the beats the intensity is averaged over
 
 
 def default_prism() -> dict:
-    return {"on": False, "below": 0.35, "slow": 0.25, "gap": 10, "hold": 8, "order": "rgb"}
+    return {"on": False, "source": "intensity", "mode": "below", "level": 0.35, "slow": 0.25, "gap": 10, "hold": 8,
+            "order": "rgb"}
+
+
+def migrate(saved: dict | None) -> dict:
+    """Settings saved by an older version, as this one keeps them (the quiet level was "below")."""
+    saved = dict(saved or {})
+    if "below" in saved:
+        saved.setdefault("level", saved["below"])
+        del saved["below"]
+    return saved
 
 
 def settings(project) -> dict:
     out = default_prism()
-    out.update(getattr(project, "prism", None) or {})
-    out["below"] = min(1.0, max(0.0, float(out["below"])))
+    out.update(migrate(getattr(project, "prism", None)))
+    if out["source"] not in fxlib.SOURCES:
+        out["source"] = "intensity"
+    if out["mode"] not in ("above", "below"):
+        out["mode"] = "below"
+    out["level"] = min(1.0, max(0.0, float(out["level"])))
     out["slow"] = min(1.0, max(0.05, float(out["slow"])))
     out["gap"] = min(30, max(1, int(round(float(out["gap"])))))
     out["hold"] = min(64, max(1, int(round(float(out["hold"])))))
@@ -59,37 +79,38 @@ class Prism:
 
     def __init__(self, engine):
         self.engine = engine
-        self._quiet: dict[int, bool] = {}
-        self._below: float | None = None
+        self._beats: dict[int, bool] = {}
+        self._key: tuple | None = None
 
     def reset(self) -> None:
-        self._quiet.clear()
+        self._beats.clear()
 
-    def quiet(self, k: int, s: dict) -> bool:
-        """Whether beat k is quiet."""
-        if s["below"] != self._below:
-            self._quiet.clear()
-            self._below = s["below"]
-        got = self._quiet.get(k)
+    def holds(self, k: int, s: dict) -> bool:
+        """Whether beat k brings the colour delay in (a quiet beat, with the default settings)."""
+        key = (s["source"], s["mode"], s["level"])
+        if key != self._key:
+            self._beats.clear()
+            self._key = key
+        got = self._beats.get(k)
         if got is None:
             e = self.engine
             spb = e.project.steps_per_beat
             total = 0.0
             for j in range(LOOK):
                 t = e.time_of_step((k - j) * spb)
-                total += e.analysis.at(max(0.0, t)).get("intensity", 0.5)
-            got = total / LOOK < s["below"]
-            if len(self._quiet) > 4096:
-                self._quiet.clear()
-            self._quiet[k] = got
+                total += e.source(s["source"], max(0.0, t))
+            got = fxlib.holds(s["mode"], s["level"], total / LOOK)
+            if len(self._beats) > 4096:
+                self._beats.clear()
+            self._beats[k] = got
         return got
 
     def amount(self, t: float, s: dict) -> float:
         """0 (the layers) .. 1 (the colour delay) at time t: crosses over during the first beat of a change."""
         b = self.engine.beats(t)
         k = math.floor(b)
-        now = 1.0 if self.quiet(k, s) else 0.0
-        before = 1.0 if self.quiet(k - 1, s) else 0.0
+        now = 1.0 if self.holds(k, s) else 0.0
+        before = 1.0 if self.holds(k - 1, s) else 0.0
         return before + (now - before) * smooth(b - k)
 
     def _draw(self, h: int, ids: list[int], salt: int) -> int:

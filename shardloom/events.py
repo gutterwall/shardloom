@@ -7,6 +7,8 @@ Each one has three settings, kept in Project.shard_fx[name]:
   rate      0..1   how often it strikes
   sync     -1..1   -1 between the pulses, 0 anywhere, +1 on the pulses (the beats and the hits)
   strength  0..1   how hard it hits the picture
+  when      "always", or a music source (fx.SOURCES) it strikes only while it is when_mode ("above" or "below")
+            when_level: fast or slow tempo, high or low energy and so on
 
 Whether an effect strikes on a step is a random draw that depends only on the project's seed,
 the effect and the step, so a render is the same every time and from any starting point.
@@ -28,6 +30,7 @@ import bisect
 import math
 from dataclasses import dataclass, field
 
+from . import fx as fxlib
 from .visuals import DEFAULT_OPTIONS as DEFAULT_VISUALS
 
 
@@ -96,7 +99,7 @@ FLASHES = [1, 2, 4]                                     # Colour flip flashes pe
 
 
 def default_setting() -> dict:
-    return {"rate": 0.0, "sync": 0.0, "strength": 0.7}
+    return {"rate": 0.0, "sync": 0.0, "strength": 0.7, "when": "always", "when_mode": "above", "when_level": 0.5}
 
 
 def setting(project, name: str) -> dict:
@@ -214,10 +217,26 @@ class Scheduler:
         # their strikes started on).
         self._turns: dict[str, tuple[tuple, int, list[int]]] = {}
         self.started: dict[str, float] = {}     # name -> when the strike at the last at() began (exactly)
+        self._sources: dict[tuple[str, int], float] = {}   # (source, step) -> its value at the step's start
 
     def reset(self) -> None:
         self._steps.clear()
         self._turns.clear()
+        self._sources.clear()
+
+    def allowed(self, s: dict, g: int) -> bool:
+        """Whether an effect with settings s may strike on step g: its when condition holds at the step's start."""
+        src = s.get("when", "always")
+        if src not in fxlib.SOURCES:
+            return True
+        key = (src, g)
+        x = self._sources.get(key)
+        if x is None:
+            x = self.engine.source(src, self.step(g)[0])
+            if len(self._sources) > 8192:
+                self._sources.clear()
+            self._sources[key] = x
+        return fxlib.holds(s.get("when_mode", "above"), float(s.get("when_level", 0.5)), x)
 
     def turns(self, i: int, name: str, s: dict, now: int) -> list[int]:
         """The steps up to now on which an effect that takes turns (the visuals) starts a strike: as any
@@ -227,7 +246,8 @@ class Scheduler:
 
         p = self.engine.project
         ev = EVENTS[name]
-        key = (p.seed, float(s["rate"]), float(s["sync"]))
+        key = (p.seed, float(s["rate"]), float(s["sync"]), s.get("when", "always"), s.get("when_mode", "above"),
+               float(s.get("when_level", 0.5)))
         got = self._turns.get(name)
         if got is None or got[0] != key:
             got = (key, -1, [])
@@ -236,7 +256,8 @@ class Scheduler:
             t0, pulse = self.step(g)
             if starts and t0 < self.step(starts[-1])[0] + ev.seconds:
                 continue
-            if rand(p.seed, 7919, i, g) < chance(float(s["rate"]), float(s["sync"]), pulse, ev.peak):
+            if rand(p.seed, 7919, i, g) < chance(float(s["rate"]), float(s["sync"]), pulse, ev.peak) \
+                    and self.allowed(s, g):
                 starts.append(g)
         self._turns[name] = (key, max(done, now), starts)
         return starts
@@ -290,7 +311,8 @@ class Scheduler:
                     t0, pulse = self.step(g)
                     if t0 < t - ev.seconds:
                         break
-                    if t0 <= t and rand(p.seed, 7919, i, g) < chance(float(s["rate"]), float(s["sync"]), pulse, ev.peak):
+                    if t0 <= t and rand(p.seed, 7919, i, g) < chance(float(s["rate"]), float(s["sync"]), pulse, ev.peak) \
+                            and self.allowed(s, g):
                         if hit is None:
                             hit = (t0, rand(p.seed, 104729, i, g))
                         if not ev.follows:
