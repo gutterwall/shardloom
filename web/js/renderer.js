@@ -10,10 +10,13 @@ import { renderTitle } from "./titles.js";
 // The One layer shard effects' uniforms in shaders.EFFECTS, besides lens_rgb (events.layerStrikes).
 const LAYER_UNIFORMS = ["lens", "fold", "fold_style", "fold_segments", "fold_zoom", "fold_turn", "fold_leaves", "fold_seed"];
 
-// What a frame state is playing, for the pool to decode ahead: [shard, frame, direction] of each layer, and of the
-// colour delay's channels.
+// What a frame state is playing, for the pool to decode ahead: [shard, frame, direction] of each layer, of its colour
+// delay's earlier frames, and of the colour delay's channels.
 export function playingFrames(state) {
   const out = state.lanes.filter(l => l.voice).map(l => [l.voice.shard, l.frame, l.voice.reverse ? -1 : 1]);
+  for (const l of state.lanes) {
+    if (l.voice && l.delayed) for (const [shard, frame] of l.delayed.frames) out.push([shard, frame, 1]);
+  }
   if (state.prism) for (const [shard, frame] of state.prism.frames) out.push([shard, frame, 1]);
   return out;
 }
@@ -129,6 +132,27 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
     // The colour delay's red, green and blue shard frames, and which "shard:frame" each holds.
     this.prismInputs = null;
     this.prismUploaded = [null, null, null];
+    // The colour delay effect: per lane, its frames one gap and two gaps before, and which "shard:frame" each holds.
+    this.delayInputs = [];
+    this.delayUploaded = [];
+  }
+
+  // Lane li's colour delay frames, uploaded (one not decoded yet keeps the last it had).
+  delays(li, delayed) {
+    while (this.delayInputs.length <= li) {
+      this.delayInputs.push([0, 1].map(() => this.texture(1, 1, new Uint8Array(4))));
+      this.delayUploaded.push([null, null]);
+    }
+    delayed.frames.forEach(([shard, frame], k) => {
+      const key = `${shard}:${frame}`;
+      if (this.delayUploaded[li][k] === key) return;
+      const img = this.frames.get(shard, frame);
+      if (img) {
+        this.upload(this.delayInputs[li][k], img);
+        this.delayUploaded[li][k] = key;
+      }
+    });
+    return this.delayInputs[li];
   }
 
   texture(w, h, data = null) {
@@ -183,10 +207,14 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
     return out < src ? [out / src, 1] : [1, src / out];
   }
 
-  runEffects(source, target, amounts, state, flip, seed, strike = {}) {
+  runEffects(source, target, amounts, state, flip, seed, strike = {}, delays = null) {
     const p = this.effects.use();
     this.bind(0, source);
     p.i("tex", 0);
+    // The colour delay is drawn on the layers only (on the master it reaches every layer, engine.state).
+    const [textures, order] = delays || [[source, source], "rgb"];
+    textures.forEach((tex, k) => { this.bind(k + 1, tex); p.i(`delay${k + 1}`, k + 1); });
+    p.f("delay_order", ..."rgb".split("").map(c => order.indexOf(c)));
     p.f("crop", ...this.crop(source));
     p.f("res", this.width, this.height);
     p.f("time", state.t);
@@ -194,6 +222,7 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
     p.i("flip", flip ? 1 : 0);
     state.palette.slice(0, 3).forEach((c, i) => p.f(`pal${i}`, ...fxlib.hexRgb(c)));
     for (const name of Object.keys(fxlib.FX)) p.f(name, amounts[name] || 0);
+    if (!delays) p.f("rgb_delay", 0);
     for (const name of LAYER_UNIFORMS) p.f(name, strike[name] || 0);
     p.f("lens_rgb", strike.lens_r || 0, strike.lens_g || 0, strike.lens_b || 0);
     this.draw(target);
@@ -330,7 +359,8 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
           this.uploaded[li] = key;
         }
       }
-      this.runEffects(tex, this.layer, lane.fx, state, true, li * 17 + lane.voice.step, lane.strike || {});
+      const delays = lane.delayed ? [this.delays(li, lane.delayed), lane.delayed.order] : null;
+      this.runEffects(tex, this.layer, lane.fx, state, true, li * 17 + lane.voice.step, lane.strike || {}, delays);
       // Blend the lane over what is there so far.
       this.blendPass(a.tex, this.layer.tex, b, Math.max(0, fxlib.BLEND_MODES.indexOf(lane.blend)), lane.opacity);
       [a, b] = [b, a];
@@ -431,7 +461,8 @@ void main() { color = vec4(texture(tex, uv).rgb, 1.0); }`);
     if (t === null) return [];
     const state = engine.state(t);
     const out = state.prism && state.prism.amount >= 1 ? []
-      : state.lanes.filter(l => l.voice && l.opacity > 0).map(l => [l.voice.shard, l.frame]);
+      : state.lanes.filter(l => l.voice && l.opacity > 0)
+        .flatMap(l => [[l.voice.shard, l.frame], ...(l.delayed ? l.delayed.frames : [])]);
     return state.prism ? out.concat(state.prism.frames) : out;
   }
 

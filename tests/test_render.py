@@ -60,9 +60,40 @@ def test_every_effect_changes_the_picture(ctx):
     r.render(state([lane(0)]))
     plain = r.read().astype(int)
     for name in fxlib.FX:
-        r.render(state([lane(0, {name: 0.8})], t=1.37))
+        ln = lane(0, {name: 0.8})
+        if name == "rgb_delay":
+            # Its earlier frames (made by the engine): the other two shards.
+            ln.delayed = {"frames": [(1, 0), (2, 0)], "order": "rgb"}
+        r.render(state([ln], t=1.37))
         changed = np.abs(r.read().astype(int) - plain).mean()
         assert changed > 1.0, f"{name} did nothing"
+
+
+def test_colour_delay_takes_each_channel_from_its_own_frame(ctx):
+    r = Renderer(ctx, W, H, Frames())
+    ln = lane(0, {"rgb_delay": 1.0})
+    # Red now (the gradient), green one gap before (solid red: 40), blue two gaps before (solid blue: 200).
+    ln.delayed = {"frames": [(1, 0), (2, 0)], "order": "rgb"}
+    r.render(state([ln]))
+    out = r.read().astype(int)
+    grad = Frames().data[0].astype(int)
+    assert np.abs(out[..., 0] - grad[..., 0]).max() <= 2
+    assert np.abs(out[..., 1] - 40).max() <= 2 and np.abs(out[..., 2] - 200).max() <= 2
+    # Blue leads, then green, then red: red from two gaps before.
+    ln.delayed = {"frames": [(1, 0), (2, 0)], "order": "bgr"}
+    r.render(state([ln]))
+    out = r.read().astype(int)
+    assert np.abs(out[..., 0] - 40).max() <= 2 and np.abs(out[..., 1] - 40).max() <= 2
+    assert np.abs(out[..., 2] - grad[..., 2]).max() <= 2
+    # Half way: half the plain picture.
+    ln.fx = {"rgb_delay": 0.5}
+    ln.delayed = {"frames": [(1, 0), (2, 0)], "order": "rgb"}
+    r.render(state([ln]))
+    out = r.read().astype(int)
+    assert np.abs(out[..., 2] - (grad[..., 2] + 200) / 2).max() <= 2
+    # On the master it does nothing by itself: the engine hands it to every layer.
+    r.render(state([lane(0)], master={"rgb_delay": 1.0}))
+    assert np.abs(r.read().astype(int) - grad).max() <= 2
 
 
 def test_master_only_effects(ctx):

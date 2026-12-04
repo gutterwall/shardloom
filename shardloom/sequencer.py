@@ -65,6 +65,8 @@ class Modulation:
     source: str = "bass"
     target: str = "master.zoom"    # master.<fx>, lane<N>.<fx>, or all.<fx>
     amount: float = 0.3
+    mode: str = "follow"           # fx.MODES: follow the source, or switch on while it is above / below level
+    level: float = 0.5
 
 
 @dataclass
@@ -197,13 +199,14 @@ class Project:
             p = dict(p)
             steps = [[Step(**s) for s in lane] for lane in p.pop("steps", [])]
             patterns.append(Pattern(steps=steps, **p))
-        mods = [Modulation(**m) for m in d.pop("modulations", [])]
+        mods = [Modulation(**_known(Modulation, m)) for m in d.pop("modulations", [])]
         sources = [Source(**_known(Source, s)) for s in d.pop("sources", [])]
         titles = [Title(**_known(Title, t)) for t in d.pop("titles", [])]
         cut = {**default_cut(), **d.pop("cut", {})}
         output = {**default_output(), **d.pop("output", {})}
         proj = cls(lanes=lanes, patterns=patterns, modulations=mods, sources=sources, titles=titles, cut=cut,
                    output=output, **_known(cls, d))
+        proj.prism = {**prismlib.default_prism(), **prismlib.migrate(proj.prism)}
         proj.normalise()
         return proj
 
@@ -323,6 +326,9 @@ class LaneState:
     blend: str
     # One layer shard effects striking this layer now (events.layer_strikes): shader setting -> value.
     strike: dict[str, float] = field(default_factory=dict)
+    # The colour delay effect (rgb_delay) on this layer: {"frames": [(shard, frame) one gap and two gaps ago],
+    # "order": the channel that leads, then the next, then the last}, or None.
+    delayed: dict | None = None
 
 
 @dataclass
@@ -341,6 +347,19 @@ class FrameState:
     visual: dict | None = None
     # The colour delay (prism.Prism.state): {"amount": 0..1, "frames": [(shard, frame) of red, green, blue]}, or None.
     prism: dict | None = None
+
+
+# Voices are kept this long after they end, for the colour delay's earlier frames (up to two gaps of 30 frames).
+KEEP_SECONDS = 4.0
+
+
+def prune(voices: list[Voice], t: float) -> None:
+    """Drops the voices that can no longer be seen: all but the newest four that ended KEEP_SECONDS before t."""
+    old = len(voices) - 4
+    k = 0
+    while k < old and voices[k].t1 < t - KEEP_SECONDS:
+        k += 1
+    del voices[:k]
 
 
 class Engine:
@@ -522,8 +541,7 @@ class Engine:
                           start, dict(step.fx))
             voices = self._voices[li]
             voices.append(voice)
-            # Only the newest few can still be sounding.
-            del voices[:-4]
+            prune(voices, t)
 
     # ---- shard timing ----------------------------------------------------
 
@@ -574,7 +592,7 @@ class Engine:
             start = int(rand(p.seed, first, li, 5) * length) % max(1, length)
             voices = self._voices[li]
             voices.append(Voice(li, g, shard, t, self.time_of_step(g + every), 1.0, False, start, {}))
-            del voices[:-4]
+            prune(voices, t)
 
     def advance(self, t: float) -> int:
         g = self.step_at(t)
@@ -631,6 +649,34 @@ class Engine:
         if self.recording:
             self.project.performance.append({"t": round(t, 4), "type": "punch", "fx": name, "on": on, "amount": amount})
 
+    def tempo(self, t: float) -> float:
+        """The song's tempo (BPM) around t: its beats over the four seconds before (the first four at the start)."""
+        t0 = max(0.0, t - 4.0)
+        return (self.analysis.beat_position(t0 + 4.0) - self.analysis.beat_position(t0)) * 15.0
+
+    def source(self, name: str, t: float, music: dict | None = None) -> float:
+        """A modulation source (fx.SOURCES) at t, 0..1."""
+        if name == "tempo":
+            return fxlib.tempo_value(self.tempo(t))
+        if music is None:
+            music = self.analysis.at(max(0.0, t))
+        return float(music.get(name, 0.0))
+
+    def lane_frame(self, li: int, t: float) -> tuple[Voice | None, int]:
+        """The voice lane li plays at t, and its frame: the newest sounding of the four started last by then."""
+        seen = 0
+        for v in reversed(self._voices[li]):
+            if v.t0 > t:
+                continue
+            seen += 1
+            if seen > 4:
+                break
+            if t < v.t1:
+                length = self.lengths.get(v.shard, 1)
+                n = int((t - v.t0) * self.pool_fps * v.speed)
+                return v, (v.start - n if v.reverse else v.start + n) % max(1, length)
+        return None, 0
+
     def state(self, t: float) -> FrameState:
         g = self.advance(t)
         p = self.project
@@ -639,26 +685,29 @@ class Engine:
         for m in p.modulations:
             scope, _, name = m.target.partition(".")
             mods.setdefault(scope, {})
-            mods[scope][name] = mods[scope].get(name, 0.0) + m.amount * music.get(m.source, 0.0)
+            x = fxlib.drive(m.mode, float(m.level), self.source(m.source, t, music))
+            mods[scope][name] = mods[scope].get(name, 0.0) + m.amount * x
         punch = self.punch_at(t)
         hits = self.events.at(t)
         strikes = layer_strikes(p, hits, self.beats(t)) if any(n in hits for n in LAYER) else {}
+        master = fxlib.add(p.master_fx, mods.get("master"), punch)
+        # The colour delay on the whole picture is drawn on every layer.
+        everywhere = {"rgb_delay": master["rgb_delay"]} if master.get("rgb_delay") else {}
+        delay = prismlib.settings(p)
         lanes = []
         for li, lane in enumerate(p.lanes):
-            voice = None
-            for v in reversed(self._voices[li]):
-                if v.t0 <= t < v.t1:
-                    voice = v
-                    break
-            frame = 0
-            if voice:
-                length = self.lengths.get(voice.shard, 1)
-                n = int((t - voice.t0) * self.pool_fps * voice.speed)
-                frame = (voice.start - n if voice.reverse else voice.start + n) % max(1, length)
-            lane_fx = fxlib.add(lane.fx, voice.fx if voice else {}, mods.get("all"), mods.get(f"lane{li}"))
+            voice, frame = self.lane_frame(li, t)
+            lane_fx = fxlib.add(lane.fx, voice.fx if voice else {}, mods.get("all"), mods.get(f"lane{li}"), everywhere)
+            delayed = None
+            if voice and not lane.mute and lane_fx.get("rgb_delay", 0.0) > 0.0:
+                gap = delay["gap"] / max(1.0, float(p.fps))
+                frames = []
+                for k in (1, 2):
+                    v, f = self.lane_frame(li, t - k * gap)
+                    frames.append((v.shard, f) if v else (voice.shard, frame))
+                delayed = {"frames": frames, "order": delay["order"]}
             lanes.append(LaneState(None if lane.mute else voice, frame, lane_fx, lane.opacity, lane.blend,
-                                   strikes.get(li, {})))
-        master = fxlib.add(p.master_fx, mods.get("master"), punch)
+                                   strikes.get(li, {}), delayed))
         bar = int(math.floor(max(0.0, self.beats(t)) / 4))
         palette = p.palettes[self.palette_index(bar) % len(p.palettes)] if p.palettes else fxlib.PALETTES[0]
         pi, _ = self.pattern_for_step(g)

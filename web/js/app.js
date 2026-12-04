@@ -585,8 +585,8 @@ function Field({ label, children }) {
   return html`<div class="field"><label>${label}</label><div class="row tight">${children}</div></div>`;
 }
 
-function Select({ value, options, on, disabled = false }) {
-  return html`<select value=${String(value)} disabled=${disabled} onChange=${e => on(e.currentTarget.value)}>
+function Select({ value, options, on, disabled = false, label = "" }) {
+  return html`<select value=${String(value)} disabled=${disabled} aria-label=${label} onChange=${e => on(e.currentTarget.value)}>
     ${options.map(([v, l]) => html`<option value=${String(v)}>${l}</option>`)}
   </select>`;
 }
@@ -600,6 +600,36 @@ function FxSliders({ amounts, names, onChange }) {
   return Object.entries(names).map(([name, about]) => html`<${Slider} label=${name.replace("_", " ")} title=${about}
     value=${amounts[name] || 0} fmt=${v => (v > 0 ? v.toFixed(2) : "off")}
     on=${v => { if (v > 0) amounts[name] = Math.round(v * 1000) / 1000; else delete amounts[name]; onChange(); }} />`);
+}
+
+const SOURCE_LABELS = fxlib.SOURCE_LABELS;
+const sourceOptions = () => fxlib.SOURCES.map(s => [s, SOURCE_LABELS[s] || s]);
+
+// A level of a source: BPM for the tempo, a percentage for the rest.
+const levelLabel = source => v => (source === "tempo" ? `${Math.round(fxlib.tempoBpm(v))} BPM` : pct(v));
+
+// "above" / "below" and the level a source crosses, for anything the music switches on.
+function Crossing({ source, mode, level, set, disabled = false, label = "level" }) {
+  return html`
+    <${Field} label="when it is"><${Select} value=${mode} disabled=${disabled} label="when it is"
+      options=${[["above", source === "tempo" ? "faster than" : "above"], ["below", source === "tempo" ? "slower than" : "below"]]}
+      on=${v => set("mode", v)} /></${Field}>
+    <${Slider} label=${label} value=${level} disabled=${disabled} fmt=${levelLabel(source)}
+      step=${source === "tempo" ? 1 / 120 : 0.01} on=${v => set("level", Math.round(v * 1000) / 1000)}
+      title=${source === "tempo" ? "The song's tempo, 60 to 180 BPM." : "0% to 100% of the music's range."} />`;
+}
+
+// The colour delay's frames apart and colour order (project.prism), shared by the rgb delay effect and the quiet
+// passages' colour delay.
+function DelayOptions({ disabled = false }) {
+  const p = S.project;
+  const s = prismlib.settings(p);
+  const set = (k, v) => { p.prism = { ...s, [k]: v }; changed(); };
+  return html`
+    <${Slider} label="frames apart" value=${s.gap} min=${1} max=${30} step=${1} disabled=${disabled} fmt=${v => v}
+      on=${v => set("gap", v)} title="How many frames each colour of the colour delay runs behind the one before it." />
+    <${Field} label="colour order"><${Select} value=${s.order} disabled=${disabled} label="colour order"
+      options=${prismlib.ORDERS.map(o => [o, ORDER_LABELS[o]])} on=${v => set("order", v)} /></${Field}>`;
 }
 
 // ---- projects screen ------------------------------------------------------------------------------
@@ -909,15 +939,28 @@ function LayersPanel() {
 
     <h2>Whole picture</h2>
     <${FxSliders} amounts=${p.master_fx} names=${fxlib.ALL_FX} onChange=${() => changed()} />
+    <p class="faint">rgb delay: red, green and blue each from frames a few apart, so whatever moves splits into its
+      colours and whatever holds still stays in true colour. On the whole picture it works on every layer.</p>
+    <${DelayOptions} />
 
     <h2>The music moves these</h2>
     ${p.modulations.map((m, k) => html`<div class="card" key=${k}>
-      <div class="row"><${Select} value=${m.source} options=${fxlib.SOURCES.map(s => [s, s])} on=${v => { m.source = v; changed(); }} />
-        <span>moves</span>
-        <${Select} value=${m.target} options=${targets} on=${v => { m.target = v; changed(); }} />
+      <div class="row"><${Select} value=${m.source} options=${sourceOptions()} label="music"
+          on=${v => { m.source = v; changed(); }} />
+        <${Select} value=${m.mode || "follow"} label="how" options=${[["follow", "moves"],
+          ["above", `switches on when ${m.source === "tempo" ? "fast" : "high"}`],
+          ["below", `switches on when ${m.source === "tempo" ? "slow" : "low"}`]]}
+          on=${v => { m.mode = v; changed(); }} />
+        <${Select} value=${m.target} options=${targets} label="effect" on=${v => { m.target = v; changed(); }} />
         <button class="small ghost danger" onClick=${() => { p.modulations.splice(k, 1); changed(); }}>✕</button></div>
+      ${(m.mode === "above" || m.mode === "below") && html`<${Slider} label=${m.source === "tempo" ? "tempo" : "level"}
+        value=${m.level ?? 0.5} fmt=${levelLabel(m.source)} step=${m.source === "tempo" ? 1 / 120 : 0.01}
+        on=${v => { m.level = Math.round(v * 1000) / 1000; changed(); }}
+        title=${`It switches on while the ${SOURCE_LABELS[m.source] || m.source} is ${m.mode} this.`} />`}
       <${Slider} label="amount" value=${m.amount} min=${-1} max=${1} on=${v => { m.amount = v; changed(); }} />
     </div>`)}
+    <p class="faint">Moves: the effect follows the music. Switches on: the effect comes in while the music is above
+      (or below) a level, such as a fast or slow tempo, or high or low energy.</p>
     <button class="small" onClick=${() => { p.modulations.push(Modulation()); changed(); }}>+ Link</button>
 
     <h2>Tempo and colour</h2>
@@ -1038,6 +1081,11 @@ function EffectsPanel() {
           <${Slider} label="pulse" value=${s.sync} min=${-1} max=${1} fmt=${syncLabel} on=${v => set("sync", v)}
             title="Left: strikes between the beats. Middle: anywhere. Right: on the beats and hits." />
           <${Slider} label="strength" value=${s.strength} on=${v => set("strength", v)} />
+          <${Field} label="only when"><${Select} value=${s.when} label="only when"
+            options=${[["always", "any time"], ...sourceOptions().map(([v, l]) => [v, `the ${l} is…`])]}
+            on=${v => { s.when = v; p.shard_fx[name] = s; changed(); }} /></${Field}>
+          ${s.when !== "always" && html`<${Crossing} source=${s.when} mode=${s.when_mode} level=${s.when_level}
+            set=${(k, v) => { s[`when_${k}`] = v; p.shard_fx[name] = s; changed(); }} />`}
           ${name === "flip" && html`<${FlipOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "mirror" && html`<${MirrorOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "visuals" && html`<${VisualOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
@@ -1120,30 +1168,30 @@ function PrismSection() {
     const t = S.program.songTime(S.T);
     if (t !== null) {
       now = S.engine.prism.amount(t, s);
-      intensity = S.engine.analysis.at(t).intensity ?? 0;
+      intensity = S.engine.source(s.source, t);
     }
   }
   return html`
     <h2>Colour delay</h2>
-    <${Check} label="Colour delay in quiet passages" value=${s.on} on=${v => { s.on = v; set(); }} />
-    <p class="faint">When the music goes quiet, one shard plays slowly with its red, green and blue a few frames apart:
-      whatever moves splits into its colours, and whatever holds still lines up in true colour. When the music picks
-      up, the layers and their effects come back.</p>
-    <${Slider} label="quiet below" value=${s.below} disabled=${off} fmt=${pct} on=${v => { s.below = v; set(); }}
-      title="The music intensity (averaged over a bar) under which a passage counts as quiet." />
+    <${Check} label="Colour delay takes over" value=${s.on} on=${v => { s.on = v; set(); }} />
+    <p class="faint">When the music goes quiet (or whatever you choose below), one shard plays slowly with its red,
+      green and blue a few frames apart: whatever moves splits into its colours, and whatever holds still lines up in
+      true colour. When it passes, the layers and their effects come back. For the colour delay on the layers
+      themselves, use the rgb delay effect.</p>
+    <${Field} label="takes over when the"><${Select} value=${s.source} disabled=${off} label="takes over when the"
+      options=${sourceOptions()} on=${v => { s.source = v; set(); }} /></${Field}>
+    <${Crossing} source=${s.source} mode=${s.mode} level=${s.level} disabled=${off}
+      set=${(k, v) => { s[k] = v; set(); }} />
     <${Slider} label="speed" value=${s.slow} min=${0.05} max=${1} step=${0.05} disabled=${off} fmt=${pct}
       on=${v => { s.slow = v; set(); }} title="How fast the shard plays: 25% is a quarter of its speed." />
-    <${Slider} label="frames apart" value=${s.gap} min=${1} max=${30} step=${1} disabled=${off} fmt=${v => v}
-      on=${v => { s.gap = v; set(); }} title="How many frames each colour runs behind the one before it." />
     <${Field} label="hold each shard"><${Select} value=${s.hold} disabled=${off}
       options=${prismlib.HOLDS.map(h => [h, `${h} beats`])} on=${v => { s.hold = Number(v); set(); }} /></${Field}>
-    <${Field} label="colour order"><${Select} value=${s.order} disabled=${off}
-      options=${prismlib.ORDERS.map(o => [o, ORDER_LABELS[o]])} on=${v => { s.order = v; set(); }} /></${Field}>
+    <${DelayOptions} />
     <div class="row" style="margin-top:10px">
       <button class="small" disabled=${off} onClick=${() => { p.prism = { ...prismlib.defaultPrism(), on: s.on }; changed(); }}>Reset</button>
     </div>
     ${now !== null ? html`<p>Now: ${now >= 1 ? "colour delay" : now > 0 ? "crossing over" : "the layers"}
-      (music intensity ${pct(intensity)})</p>` : null}`;
+      (${SOURCE_LABELS[s.source] || s.source} ${levelLabel(s.source)(intensity)})</p>` : null}`;
 }
 
 // ---- Titles -----------------------------------------------------------------------------------------------

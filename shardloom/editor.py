@@ -29,6 +29,7 @@ from imgui_bundle import hello_imgui, imgui, immapp
 from imgui_bundle import portable_file_dialogs as pfd
 
 from . import events, formats, library, visuals
+from . import fx as fxlib
 from . import pace as pacelib
 from . import prism as prismlib
 from .compose import Composer, Program
@@ -1580,12 +1581,13 @@ class Editor:
         flags = imgui.TableFlags_.sizing_stretch_prop | imgui.TableFlags_.row_bg | imgui.TableFlags_.pad_outer_x
         for group in events.GROUPS:
             imgui.separator_text(group)
-            if not imgui.begin_table(f"shardfx_{group}", 5, flags):
+            if not imgui.begin_table(f"shardfx_{group}", 6, flags):
                 continue
             imgui.table_setup_column("effect", imgui.TableColumnFlags_.width_fixed, 88)
             imgui.table_setup_column("how often", 0, 1.0)
             imgui.table_setup_column("pulse", 0, 1.25)
             imgui.table_setup_column("strength", 0, 1.0)
+            imgui.table_setup_column("when", 0, 1.0)
             imgui.table_setup_column("", imgui.TableColumnFlags_.width_fixed, 30)
             if group == events.GROUPS[0]:
                 imgui.table_headers_row()
@@ -1630,7 +1632,9 @@ class Editor:
         imgui.table_next_column()
         imgui.set_next_item_width(-1)
         ch3, s["strength"] = imgui.slider_float("##strength", float(s["strength"]), 0.0, 1.0, "%.2f")
-        if ch1 or ch2 or ch3:
+        imgui.table_next_column()
+        ch4 = self.when_button(s)
+        if ch1 or ch2 or ch3 or ch4:
             self.save_shard_fx(name, s)
         imgui.table_next_column()
         if imgui.small_button("try"):
@@ -1638,6 +1642,39 @@ class Editor:
         if imgui.is_item_hovered():
             imgui.set_tooltip("Set it off now in the preview (not saved)")
         imgui.pop_id()
+
+    def when_button(self, s: dict) -> bool:
+        """A shard effect's "only when" condition: a button saying what it is, which opens its settings."""
+        from .player import SOURCE_NAMES, crossing, level_text
+
+        src = s.get("when", "always")
+        if src not in fxlib.SOURCES:
+            label = "any time"
+        else:
+            name = fxlib.SOURCE_LABELS.get(src, src)
+            sign = (">" if s.get("when_mode") != "below" else "<")
+            label = f"{name} {sign} " + level_text(src, float(s.get("when_level", 0.5))).replace("%%", "%")
+        if imgui.button(f"{label}##when", V2(-1, 0)):
+            imgui.open_popup("when")
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Strike only while the music is above or below a level: a fast or slow tempo, high or "
+                              "low energy ...")
+        changed = False
+        if imgui.begin_popup("when"):
+            imgui.text("Strikes only when the")
+            names = ["(any time)"] + SOURCE_NAMES
+            k = fxlib.SOURCES.index(src) + 1 if src in fxlib.SOURCES else 0
+            imgui.set_next_item_width(200)
+            ch, k = imgui.combo("##whensrc", k, names)
+            if ch:
+                s["when"] = "always" if k == 0 else fxlib.SOURCES[k - 1]
+                changed = True
+            if s.get("when", "always") in fxlib.SOURCES:
+                ch, s["when_mode"], s["when_level"] = crossing(s["when"], s.get("when_mode", "above"),
+                                                               float(s.get("when_level", 0.5)), 260)
+                changed |= ch
+            imgui.end_popup()
+        return changed
 
     def save_shard_fx(self, name: str, s: dict) -> None:
         self.project.shard_fx[name] = {k: v if isinstance(v, (str, bool)) else list(v) if isinstance(v, list)
@@ -1852,58 +1889,57 @@ class Editor:
         p.pace = pace
         self.colour_delay_section()
 
-    ORDER_LABELS = {"rgb": "red, green, blue", "rbg": "red, blue, green", "grb": "green, red, blue",
-                    "gbr": "green, blue, red", "brg": "blue, red, green", "bgr": "blue, green, red"}
-
     def colour_delay_section(self) -> None:
         """Colour delay (prism.py), at the end of the Shard timing window."""
         p = self.project
         s = prismlib.settings(p)
+        from .player import SOURCE_NAMES, crossing, delay_options, level_text
+
         imgui.separator_text("Colour delay")
-        _, s["on"] = imgui.checkbox("Colour delay in quiet passages", bool(s["on"]))
+        _, s["on"] = imgui.checkbox("Colour delay takes over", bool(s["on"]))
         imgui.push_style_color(imgui.Col_.text, imgui.get_style_color_vec4(imgui.Col_.text_disabled))
-        imgui.text_wrapped("When the music goes quiet, one shard plays slowly with its red, green and blue a few "
-                           "frames apart: whatever moves splits into its colours, and whatever holds still lines up "
-                           "in true colour. When the music picks up, the layers and their effects come back.")
+        imgui.text_wrapped("When the music goes quiet (or whatever you choose below), one shard plays slowly with its "
+                           "red, green and blue a few frames apart: whatever moves splits into its colours, and "
+                           "whatever holds still lines up in true colour. When it passes, the layers and their effects "
+                           "come back. For the colour delay on the layers themselves, use the rgb_delay effect.")
         imgui.pop_style_color()
         if not s["on"]:
             imgui.begin_disabled()
         w = imgui.get_content_region_avail().x * 0.6
         imgui.set_next_item_width(w)
-        _, below = imgui.slider_float("quiet below", float(s["below"]), 0.0, 1.0, "%.2f")
-        s["below"] = round(below, 2)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip("The music intensity (averaged over a bar) under which a passage counts as quiet.")
+        k = fxlib.SOURCES.index(s["source"])
+        ch, k = imgui.combo("takes over when the", k, SOURCE_NAMES)
+        s["source"] = fxlib.SOURCES[k]
+        imgui.push_id("prismwhen")
+        _, s["mode"], s["level"] = crossing(s["source"], s["mode"], float(s["level"]), w)
+        imgui.pop_id()
         imgui.set_next_item_width(w)
         _, slow = imgui.slider_float("speed##prism", float(s["slow"]), 0.05, 1.0, f"{s['slow'] * 100:.0f}%%")
         s["slow"] = round(slow, 2)
         if imgui.is_item_hovered():
             imgui.set_tooltip("How fast the shard plays: 25% is a quarter of its speed.")
         imgui.set_next_item_width(w)
-        _, s["gap"] = imgui.slider_int("frames apart", int(s["gap"]), 1, 30)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip("How many frames each colour runs behind the one before it.")
-        imgui.set_next_item_width(w)
         holds = prismlib.HOLDS
         k = holds.index(s["hold"]) if s["hold"] in holds else 2
         changed, k = imgui.combo("hold each shard", k, [f"{h} beats" for h in holds])
         if changed or s["hold"] not in holds:
             s["hold"] = holds[k]
-        imgui.set_next_item_width(w)
-        orders = prismlib.ORDERS
-        _, k = imgui.combo("colour order", orders.index(s["order"]), [self.ORDER_LABELS[o] for o in orders])
-        s["order"] = orders[k]
         if imgui.button("Reset##prism"):
             s = {**prismlib.default_prism(), "on": s["on"]}
         if not s["on"]:
             imgui.end_disabled()
-        elif self.player:
+        # Shared with the rgb_delay effect, so always open.
+        p.prism = s
+        delay_options(p, w)
+        s = prismlib.settings(p)
+        if s["on"] and self.player:
             e = self.player.engine
             t = self.player.t if self.mode == "Perform" else self.program().song_time(self.T)
             if t is not None:
                 now = e.prism.amount(t, s)
                 what = "colour delay" if now >= 1.0 else "crossing over" if now > 0.0 else "the layers"
-                imgui.text(f"Now: {what} (music intensity {e.analysis.at(t).get('intensity', 0.0):.2f})")
+                value = level_text(s["source"], e.source(s["source"], t)).replace("%%", "%")
+                imgui.text(f"Now: {what} ({fxlib.SOURCE_LABELS.get(s['source'], s['source'])} {value})")
         p.prism = s
 
     # ---- the instrument's windows ------------------------------------------

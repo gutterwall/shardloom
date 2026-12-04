@@ -2,22 +2,37 @@
 // frames a little apart, so whatever moves splits into its colours and whatever holds still lines up in true colour.
 // When the music picks up again, the layers and their effects come back. As prism.py on the desktop; the settings
 // live in project.prism:
-//   on, below (quiet below this intensity), slow (playback speed), gap (output frames between channels),
-//   hold (beats each shard is held), order (the channel that leads, then the next, then the last).
+//   on, source (fx.SOURCES: what brings it in, "intensity" by default), mode ("below": quiet passages, slow tempos;
+//   "above": loud passages, fast tempos), level (older projects kept it as "below"), slow (playback speed),
+//   gap (output frames between channels), hold (beats each shard is held), order (the channel that leads, then the
+//   next, then the last). The gap and the order are also the rgb_delay effect's, which works on the layers.
 
 import { rand, pmod, pyround } from "./rand.js";
+import { SOURCES, holds } from "./fx.js";
 
 export const ORDERS = ["rgb", "rbg", "grb", "gbr", "brg", "bgr"];
 export const HOLDS = [2, 4, 8, 16, 32];
 const LOOK = 4;                 // the beats the intensity is averaged over
 
 export function defaultPrism() {
-  return { on: false, below: 0.35, slow: 0.25, gap: 10, hold: 8, order: "rgb" };
+  return { on: false, source: "intensity", mode: "below", level: 0.35, slow: 0.25, gap: 10, hold: 8, order: "rgb" };
+}
+
+// Settings saved by an older version, as this one keeps them (the quiet level was "below").
+export function migrate(saved) {
+  const out = { ...(saved || {}) };
+  if ("below" in out) {
+    if (!("level" in out)) out.level = out.below;
+    delete out.below;
+  }
+  return out;
 }
 
 export function settings(project) {
-  const out = { ...defaultPrism(), ...(project.prism || {}) };
-  out.below = Math.min(1, Math.max(0, Number(out.below)));
+  const out = { ...defaultPrism(), ...migrate(project.prism) };
+  if (!SOURCES.includes(out.source)) out.source = "intensity";
+  if (out.mode !== "above" && out.mode !== "below") out.mode = "below";
+  out.level = Math.min(1, Math.max(0, Number(out.level)));
   out.slow = Math.min(1, Math.max(0.05, Number(out.slow)));
   out.gap = Math.min(30, Math.max(1, pyround(Number(out.gap))));
   out.hold = Math.min(64, Math.max(1, pyround(Number(out.hold))));
@@ -42,32 +57,33 @@ function smooth(x) {
 export class Prism {
   constructor(engine) {
     this.engine = engine;
-    this._quiet = new Map();
-    this._below = null;
+    this._beats = new Map();
+    this._key = null;
   }
 
   reset() {
-    this._quiet.clear();
+    this._beats.clear();
   }
 
-  // Whether beat k is quiet.
-  quiet(k, s) {
-    if (s.below !== this._below) {
-      this._quiet.clear();
-      this._below = s.below;
+  // Whether beat k brings the colour delay in (a quiet beat, with the default settings).
+  holds(k, s) {
+    const key = `${s.source} ${s.mode} ${s.level}`;
+    if (key !== this._key) {
+      this._beats.clear();
+      this._key = key;
     }
-    let got = this._quiet.get(k);
+    let got = this._beats.get(k);
     if (got === undefined) {
       const e = this.engine;
       const spb = e.project.steps_per_beat;
       let total = 0;
       for (let j = 0; j < LOOK; j++) {
         const t = e.timeOfStep((k - j) * spb);
-        total += e.analysis.at(Math.max(0, t)).intensity ?? 0.5;
+        total += e.source(s.source, Math.max(0, t));
       }
-      got = total / LOOK < s.below;
-      if (this._quiet.size > 4096) this._quiet.clear();
-      this._quiet.set(k, got);
+      got = holds(s.mode, s.level, total / LOOK);
+      if (this._beats.size > 4096) this._beats.clear();
+      this._beats.set(k, got);
     }
     return got;
   }
@@ -76,8 +92,8 @@ export class Prism {
   amount(t, s) {
     const b = this.engine.beats(t);
     const k = Math.floor(b);
-    const now = this.quiet(k, s) ? 1 : 0;
-    const before = this.quiet(k - 1, s) ? 1 : 0;
+    const now = this.holds(k, s) ? 1 : 0;
+    const before = this.holds(k - 1, s) ? 1 : 0;
     return before + (now - before) * smooth(b - k);
   }
 

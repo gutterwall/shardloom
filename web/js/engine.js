@@ -7,7 +7,18 @@ import { Step } from "./project.js";
 import { rand, pmod, pyround } from "./rand.js";
 import { EVENTS, LAYER, Scheduler, layerStrikes, setting } from "./events.js";
 import * as visuallib from "./visuals.js";
-import { Prism } from "./prism.js";
+import { Prism, settings as prismSettings } from "./prism.js";
+
+// Voices are kept this long after they end, for the colour delay's earlier frames (up to two gaps of 30 frames).
+const KEEP_SECONDS = 4;
+
+// Drops the voices that can no longer be seen: all but the newest four that ended KEEP_SECONDS before t.
+function prune(voices, t) {
+  const old = voices.length - 4;
+  let k = 0;
+  while (k < old && voices[k].t1 < t - KEEP_SECONDS) k++;
+  if (k) voices.splice(0, k);
+}
 
 export class Engine {
   // shards: [{id, frames, energy, source_id}], analysis: an Analysis.
@@ -204,8 +215,7 @@ export class Engine {
       const voices = this._voices[li];
       voices.push({ lane: li, step: g, shard, t0: t, t1: this.timeOfStep(g + Math.max(0.05, step.gate)),
         speed: step.speed, reverse: step.reverse, start, fx: { ...step.fx } });
-      // Only the newest few can still be sounding.
-      if (voices.length > 4) voices.splice(0, voices.length - 4);
+      prune(voices, t);
     });
   }
 
@@ -257,7 +267,7 @@ export class Engine {
       const start = pmod(Math.trunc(rand(p.seed, first, li, 5) * length), Math.max(1, length));
       const voices = this._voices[li];
       voices.push({ lane: li, step: g, shard, t0: t, t1: this.timeOfStep(g + every), speed: 1, reverse: false, start, fx: {} });
-      if (voices.length > 4) voices.splice(0, voices.length - 4);
+      prune(voices, t);
     });
   }
 
@@ -291,6 +301,36 @@ export class Engine {
     return seq[Math.max(0, bar)][0];
   }
 
+  // The song's tempo (BPM) around t: its beats over the four seconds before (the first four at the start).
+  tempo(t) {
+    const t0 = Math.max(0, t - 4);
+    return (this.analysis.beatPosition(t0 + 4) - this.analysis.beatPosition(t0)) * 15;
+  }
+
+  // A modulation source (fx.SOURCES) at t, 0..1.
+  source(name, t, music = null) {
+    if (name === "tempo") return fxlib.tempoValue(this.tempo(t));
+    if (!music) music = this.analysis.at(Math.max(0, t));
+    return Number(music[name] || 0);
+  }
+
+  // [voice, frame] lane li plays at t: the newest sounding of the four started last by then ([null, 0] for none).
+  laneFrame(li, t) {
+    const vs = this._voices[li] || [];
+    let seen = 0;
+    for (let k = vs.length - 1; k >= 0; k--) {
+      const v = vs[k];
+      if (v.t0 > t) continue;
+      if (++seen > 4) break;
+      if (t < v.t1) {
+        const length = this.lengths.get(v.shard) || 1;
+        const n = Math.trunc((t - v.t0) * this.poolFps * v.speed);
+        return [v, pmod(v.reverse ? v.start - n : v.start + n, Math.max(1, length))];
+      }
+    }
+    return [null, 0];
+  }
+
   state(t) {
     const g = this.advance(t);
     const p = this.project;
@@ -300,27 +340,30 @@ export class Engine {
       const dot = m.target.indexOf(".");
       const scope = m.target.slice(0, dot), name = m.target.slice(dot + 1);
       mods[scope] = mods[scope] || {};
-      mods[scope][name] = (mods[scope][name] || 0) + m.amount * (music[m.source] || 0);
+      const x = fxlib.drive(m.mode, Number(m.level ?? 0.5), this.source(m.source, t, music));
+      mods[scope][name] = (mods[scope][name] || 0) + m.amount * x;
     }
     const hits = this.events.at(t);
     const strikes = LAYER.some(n => n in hits) ? layerStrikes(p, hits, this.beats(t)) : {};
-    const lanes = p.lanes.map((lane, li) => {
-      let voice = null;
-      const vs = this._voices[li] || [];
-      for (let k = vs.length - 1; k >= 0; k--) {
-        if (vs[k].t0 <= t && t < vs[k].t1) { voice = vs[k]; break; }
-      }
-      let frame = 0;
-      if (voice) {
-        const length = this.lengths.get(voice.shard) || 1;
-        const n = Math.trunc((t - voice.t0) * this.poolFps * voice.speed);
-        frame = pmod(voice.reverse ? voice.start - n : voice.start + n, Math.max(1, length));
-      }
-      const fx = fxlib.add(lane.fx, voice ? voice.fx : {}, mods.all, mods[`lane${li}`]);
-      return { voice: lane.mute ? null : voice, frame, fx, opacity: lane.opacity, blend: lane.blend,
-        strike: strikes[li] || {} };
-    });
     const master = fxlib.add(p.master_fx, mods.master, this.punchAt(t));
+    // The colour delay on the whole picture is drawn on every layer.
+    const everywhere = master.rgb_delay ? { rgb_delay: master.rgb_delay } : {};
+    const delay = prismSettings(p);
+    const lanes = p.lanes.map((lane, li) => {
+      const [voice, frame] = this.laneFrame(li, t);
+      const fx = fxlib.add(lane.fx, voice ? voice.fx : {}, mods.all, mods[`lane${li}`], everywhere);
+      let delayed = null;
+      if (voice && !lane.mute && (fx.rgb_delay || 0) > 0) {
+        const gap = delay.gap / Math.max(1, Number(p.fps));
+        const frames = [1, 2].map(k => {
+          const [v, f] = this.laneFrame(li, t - k * gap);
+          return v ? [v.shard, f] : [voice.shard, frame];
+        });
+        delayed = { frames, order: delay.order };
+      }
+      return { voice: lane.mute ? null : voice, frame, fx, opacity: lane.opacity, blend: lane.blend,
+        strike: strikes[li] || {}, delayed };
+    });
     const bar = Math.floor(Math.max(0, this.beats(t)) / 4);
     const palette = p.palettes.length ? p.palettes[this.paletteIndex(bar) % p.palettes.length] : fxlib.PALETTES[0];
     const [pi] = this.patternForStep(g);

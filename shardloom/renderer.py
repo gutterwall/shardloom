@@ -83,6 +83,9 @@ class Renderer:
         # The colour delay's red, green and blue shard frames, and which (shard, frame) each holds.
         self.prism_inputs: list[moderngl.Texture] = []
         self._prism_uploaded: list[tuple[int, int] | None] = [None, None, None]
+        # The colour delay effect: per lane, its frames one gap and two gaps before, and which (shard, frame) each holds.
+        self.delay_inputs: list[list[moderngl.Texture]] = []
+        self._delay_uploaded: list[list[tuple[int, int] | None]] = []
 
     # ---- helpers -------------------------------------------------------
 
@@ -120,6 +123,18 @@ class Renderer:
             self._uploaded.append(None)
         return self.inputs[lane]
 
+    def _delays(self, lane: int, delayed: dict) -> list[moderngl.Texture]:
+        """Lane's colour delay frames, uploaded."""
+        while len(self.delay_inputs) <= lane:
+            self.delay_inputs.append([self._frame_texture(), self._frame_texture()])
+            self._delay_uploaded.append([None, None])
+        for k, key in enumerate(delayed["frames"]):
+            key = (int(key[0]), int(key[1]))
+            if self._delay_uploaded[lane][k] != key:
+                self.delay_inputs[lane][k].write(np.ascontiguousarray(self.frames.frame(*key)).tobytes())
+                self._delay_uploaded[lane][k] = key
+        return self.delay_inputs[lane]
+
     def _crop(self, source: moderngl.Texture) -> tuple[float, float]:
         """Scale of the source's texture coordinates so it covers the output without stretching."""
         src = source.width / source.height
@@ -127,11 +142,18 @@ class Renderer:
         return (out / src, 1.0) if out < src else (1.0, src / out)
 
     def _effects(self, source: moderngl.Texture, fbo: moderngl.Framebuffer, amounts: dict, state: FrameState,
-                 flip: bool, seed: float, strike: dict | None = None) -> None:
+                 flip: bool, seed: float, strike: dict | None = None,
+                 delays: tuple[list[moderngl.Texture], str] | None = None) -> None:
         prog = self.effects
         fbo.use()
         source.use(0)
         prog["tex"].value = 0
+        # The colour delay is drawn on the layers only (on the master it reaches every layer, sequencer.Engine.state).
+        textures, order = delays if delays else ([source, source], "rgb")
+        for unit, (name, tex) in enumerate(zip(("delay1", "delay2"), textures), start=1):
+            tex.use(unit)
+            prog[name].value = unit
+        prog["delay_order"].value = tuple(float(order.index(c)) for c in "rgb")
         prog["crop"].value = self._crop(source)
         prog["res"].value = (float(self.width), float(self.height))
         prog["time"].value = float(state.t)
@@ -141,6 +163,8 @@ class Renderer:
             prog[f"pal{i}"].value = fxlib.hex_rgb(colour)
         for name in fxlib.FX:
             prog[name].value = float(amounts.get(name, 0.0))
+        if delays is None:
+            prog["rgb_delay"].value = 0.0
         strike = strike or {}
         for name in LAYER_UNIFORMS:
             u = prog.get(name, None)
@@ -260,8 +284,10 @@ class Renderer:
                 frame = np.ascontiguousarray(self.frames.frame(lane.voice.shard, lane.frame))
                 tex.write(frame.tobytes())
                 self._uploaded[li] = key
+            delayed = getattr(lane, "delayed", None)
+            delays = (self._delays(li, delayed), delayed["order"]) if delayed else None
             self._effects(tex, self.layer[1], lane.fx, state, True, seed=li * 17.0 + lane.voice.step,
-                          strike=lane.strike)
+                          strike=lane.strike, delays=delays)
             # Blend the lane over what is there so far.
             mode = fxlib.BLEND_MODES.index(lane.blend) if lane.blend in fxlib.BLEND_MODES else 0
             self._blend(a[0], self.layer[0], b[1], mode, lane.opacity)
