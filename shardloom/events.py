@@ -22,6 +22,12 @@ the whole picture: layer_strikes() says which layers and how, and shaders.EFFECT
 
 The Visuals effect (MilkDrop-style visuals) strikes the same way too, and is drawn into the layer stack:
 see visuals.py.
+
+The Colour delay effect (prism) strikes the same way and takes over one layer while it lasts: that layer plays the
+colour delay (prism.py: one shard played slowly with its red, green and blue from frames apart) instead of its own
+shards, under its own blend, opacity and effects. Its "layer" option is the layer it takes over (1, 2, 3 ...), or 0
+for a random one on each strike (prism_layer()). It uses the speed, frames apart, hold and colour order of the
+Colour delay takeover (Project.prism), which still comes in by itself above or below its own level.
 """
 
 from __future__ import annotations
@@ -86,12 +92,16 @@ EVENTS = {
     # After visuals for the same reason.
     "erase": Event("Tape erase", "Analog", "Worn, half-erased tape: blocky snow eats in from the edges and the dark "
                    "parts, with dropouts", 1.2, "swell"),
+    # After erase for the same reason.
+    "prism": Event("Colour delay", "Colour delay", "Takes over a layer with one shard played slowly, its red, green "
+                   "and blue from frames apart: what moves splits into its colours", 6.0, "flat", peak=0.25,
+                   layer=True, options={"layer": 0, "strength": 1.0}),
 }
 NAMES = list(EVENTS)
 # The whole-picture ones, in shaders.EVENTS order.
 PICTURE = [n for n in NAMES if not EVENTS[n].layer and not EVENTS[n].stack]
-LAYER = [n for n in NAMES if EVENTS[n].layer]          # the One layer ones
-GROUPS = ["Digital glitch", "Analog", "Film", "Pyrotechnics", "Colour", "One layer", "Visuals"]
+LAYER = [n for n in NAMES if EVENTS[n].layer]          # the ones that land on layers (One layer, Colour delay)
+GROUPS = ["Digital glitch", "Analog", "Film", "Pyrotechnics", "Colour", "One layer", "Visuals", "Colour delay"]
 
 MIRROR_STYLES = ["mirror", "quad", "kaleido"]           # shaders.EFFECTS fold_style 0, 1, 2
 MIRROR_ZOOMS = ["middle", "edges", "none"]
@@ -160,6 +170,17 @@ def pick_layers(project, name: str, seed: float, count: int) -> list[int]:
     i = NAMES.index(name)
     lanes.sort(key=lambda li: (rand(project.seed, 3571, i, li, key), li))
     return lanes[:max(1, count)]
+
+
+def prism_layer(project, sd: float) -> int | None:
+    """The layer a Colour delay strike with seed sd takes over: its "layer" setting (1, 2, 3 ...) when that layer
+    plays, else (0, or a muted or missing layer) one of the playing layers picked by the seed."""
+    want = int(round(float(setting(project, "prism").get("layer", 0))))
+    if 1 <= want <= len(project.lanes) and not project.lanes[want - 1].mute:
+        return want - 1
+    if not any(not lane.mute for lane in project.lanes):
+        return None
+    return pick_layers(project, "prism", sd, 1)[0]
 
 
 def layer_strikes(project, hits: dict, beats: float) -> dict[int, dict[str, float]]:

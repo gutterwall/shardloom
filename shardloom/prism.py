@@ -16,7 +16,9 @@ The quiet beats and the shards are worked out from the beat number alone, so a r
 and Liveshard can use it live. A beat brings it in when the source, averaged over it and the three beats before, is
 below (or above) the level; the picture crosses over to (or back from) the colour delay over a beat.
 
-The frames apart and the colour order are also the rgb_delay effect's (fx.FX), which works on the layers.
+The frames apart and the colour order are also the rgb_delay effect's (fx.FX), which works on the layers, and the
+speed, frames apart, hold and colour order are the Colour delay shard effect's (events.EVENTS["prism"]), which strikes
+like the other shard effects and takes over one layer: Prism.layer() gives that layer's frames.
 """
 
 from __future__ import annotations
@@ -113,45 +115,62 @@ class Prism:
         before = 1.0 if self.holds(k - 1, s) else 0.0
         return before + (now - before) * smooth(b - k)
 
-    def _draw(self, h: int, ids: list[int], salt: int) -> int:
+    def _draw(self, h: int, ids: list[int], salt: int, *more: int) -> int:
         from .sequencer import rand
 
         e = self.engine
         # Calm shards (little movement) come up most, as the intensity choice does in a quiet part.
         weights = [math.exp(-(getattr(e.shards[i], "energy", 0.5) / 0.35) ** 2) + 0.05 for i in ids]
-        pick = rand(e.project.seed, h, salt) * sum(weights)
+        pick = rand(e.project.seed, h, salt, *more) * sum(weights)
         for i, w in zip(ids, weights):
             pick -= w
             if pick <= 0:
                 return i
         return ids[-1]
 
-    def shard(self, h: int) -> int:
+    def shard(self, h: int, lane: int | None = None) -> int:
         """The shard held during hold h (beats h * hold to (h + 1) * hold): with three shards or more, never the one
-        held just before."""
+        held just before. lane: for the Colour delay shard effect on that layer, from the layer's own shards."""
         e = self.engine
-        lanes = [lane for lane in e.project.lanes if not lane.mute] or e.project.lanes
-        ids = e._candidates(lanes[0]) if lanes else list(e.shards)
+        if lane is None:
+            lanes = [ln for ln in e.project.lanes if not ln.mute] or e.project.lanes
+            ids = e._candidates(lanes[0]) if lanes else list(e.shards)
+            more: tuple[int, ...] = ()
+        else:
+            ids = e._candidates(e.project.lanes[lane])
+            more = (lane + 1,)
         if h % 2 == 0 or len(ids) == 1:
-            return self._draw(h, ids, 131)
+            return self._draw(h, ids, 131, *more)
         # The odd holds pick from what the even ones on either side don't, so no shard is held twice running.
-        either = (self._draw(h - 1, ids, 131), self._draw(h + 1, ids, 131))
-        return self._draw(h, [i for i in ids if i not in either] or [i for i in ids if i != either[0]], 137)
+        either = (self._draw(h - 1, ids, 131, *more), self._draw(h + 1, ids, 131, *more))
+        return self._draw(h, [i for i in ids if i not in either] or [i for i in ids if i != either[0]], 137, *more)
 
-    def frame(self, t: float, s: dict) -> tuple[int, int]:
-        """(shard, frame) the colour delay shows at time t."""
+    def frame(self, t: float, s: dict, lane: int | None = None) -> tuple[int, int]:
+        """(shard, frame) the colour delay shows at time t (on that layer, for the shard effect)."""
         from .sequencer import rand
 
         e = self.engine
         b = e.beats(t)
         hold = s["hold"]
         h = math.floor(b / hold)
-        shard = self.shard(h)
+        shard = self.shard(h, lane)
         length = max(1, e.lengths.get(shard, 1))
         t0 = e.time_of_step(h * hold * e.project.steps_per_beat)
-        start = int(rand(e.project.seed, h, 139) * length) % length
+        more = () if lane is None else (lane + 1,)
+        start = int(rand(e.project.seed, h, 139, *more) * length) % length
         n = int(math.floor(max(0.0, t - t0) * e.pool_fps * s["slow"]))
         return shard, bounce(start + n, length)
+
+    def frames(self, t: float, s: dict, lane: int | None = None) -> list[tuple[int, int]]:
+        """The (shard, frame) of red, green and blue at time t."""
+        gap = s["gap"] / max(1.0, float(self.engine.project.fps))
+        return [self.frame(t - s["order"].index(c) * gap, s, lane) for c in "rgb"]
+
+    def layer(self, t: float, lane: int) -> list[tuple[int, int]] | None:
+        """The Colour delay shard effect on layer lane at time t: the (shard, frame) of red, green and blue."""
+        if not self.engine.shards:
+            return None
+        return self.frames(t, settings(self.engine.project), lane)
 
     def state(self, t: float) -> dict | None:
         """{"amount": 0..1, "frames": the (shard, frame) of red, green and blue} at time t, or None when off."""
@@ -162,6 +181,4 @@ class Prism:
         amount = self.amount(t, s)
         if amount <= 0.0:
             return None
-        gap = s["gap"] / max(1.0, float(e.project.fps))
-        frames = [self.frame(t - s["order"].index(c) * gap, s) for c in "rgb"]
-        return {"amount": amount, "frames": frames}
+        return {"amount": amount, "frames": self.frames(t, s)}

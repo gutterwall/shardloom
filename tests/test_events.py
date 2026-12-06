@@ -149,9 +149,11 @@ def struck(e, name, t):
 
 
 def test_layer_effects_are_not_drawn_on_the_whole_picture():
-    assert set(events.LAYER) == {"lens", "mirror"}
+    assert set(events.LAYER) == {"lens", "mirror", "prism"}
     assert events.PICTURE == events.NAMES[:16] + ["flip", "erase"]   # the whole-picture shader's indices are unchanged
-    assert all(events.EVENTS[n].group == "One layer" for n in events.LAYER)
+    assert all(events.EVENTS[n].group == "One layer" for n in events.LAYER if n != "prism")
+    # The Colour delay effect has its own section, after the visuals, and is the last effect (keeping the others' draws).
+    assert events.GROUPS[-2:] == ["Visuals", "Colour delay"] and events.NAMES[-1] == "prism"
 
 
 def test_the_lens_lands_on_one_overlay_layer_in_a_new_colour_each_time():
