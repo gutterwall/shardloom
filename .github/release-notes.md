@@ -10,7 +10,17 @@ Windows may warn that the app is from an unknown publisher, because it isn't cod
 
 `Shardloom.exe` also works from a terminal: `Shardloom.exe new`, `edit`, `render`, `pack` and the rest, the same as on Linux. See the README.
 
-## New in this version: rgb delay, and effects the music switches on
+## New in this version: Colour delay as a shard effect
+
+On the desktop and on phones.
+
+- **Colour delay** is now also a shard effect, in its own section under **MilkDrop** in Shard effects. Each strike takes over one layer for a few seconds: that layer plays one of its own shards slowly, with its red, green and blue from frames apart, under the layer's blend, opacity and effects. What moves splits into its colours.
+- **takes over** picks the layer (layer 1, 2, 3 ...) or **a random layer** each strike. It has the usual **how often**, **pulse**, **strength**, **only when** and **try**, so it can strike only when the music is above or below a level.
+- **Speed**, **hold each shard**, **frames apart** and **colour order** are shared with the Colour delay takeover in Shard timing. That takeover is unchanged: it still comes in by itself when the music goes above or below its own level.
+
+Existing projects look the same: it's off until you turn it up, and every other effect strikes exactly as before.
+
+## rgb delay, and effects the music switches on (0.14)
 
 On the desktop and on phones.
 
