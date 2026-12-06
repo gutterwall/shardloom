@@ -1043,6 +1043,28 @@ function VisualOptions({ s, save }) {
       puts it behind the whole picture, where it shows through the dark parts.</p>`;
 }
 
+// The Colour delay shard effect's own settings: the layer it takes over, and the colour delay's speed, hold, frames
+// apart and colour order (project.prism, shared with the takeover in Shard timing).
+function PrismOptions({ s, save }) {
+  const p = S.project;
+  const d = prismlib.settings(p);
+  const setDelay = (k, v) => { p.prism = { ...d, [k]: v }; changed(); };
+  const n = p.lanes.length;
+  const layer = Math.min(n, Math.max(0, Math.round(Number(s.layer ?? 0))));
+  return html`
+    <${Field} label="takes over"><${Select} value=${String(layer)} label="takes over"
+      options=${[["0", "a random layer"], ...p.lanes.map((lane, i) => [String(i + 1), `layer ${i + 1}: ${lane.name}`])]}
+      on=${v => { s.layer = Number(v); save(); }} /></${Field}>
+    <${Slider} label="speed" value=${d.slow} min=${0.05} max=${1} fmt=${pct}
+      on=${v => setDelay("slow", Math.round(v * 100) / 100)} title="How fast the shard plays: 25% is a quarter of its speed." />
+    <${Field} label="hold each shard"><${Select} value=${String(d.hold)} label="hold each shard"
+      options=${prismlib.HOLDS.map(h => [String(h), `${h} beats`])} on=${v => setDelay("hold", Number(v))} /></${Field}>
+    <${DelayOptions} />
+    <p class="faint">Each strike takes over the layer (or a random one each time) under its blend, opacity and effects.
+      Speed, hold, frames apart and colour order are shared with the Colour delay takeover in Shard timing, which still
+      comes in by itself when the music goes above or below its level.</p>`;
+}
+
 // Colour flip's own setting, under its sliders.
 function FlipOptions({ s, save }) {
   return html`
@@ -1089,6 +1111,7 @@ function EffectsPanel() {
           ${name === "flip" && html`<${FlipOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "mirror" && html`<${MirrorOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "visuals" && html`<${VisualOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
+          ${name === "prism" && html`<${PrismOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
         </div>`;
       })}`)}
     <p class="faint">Strikes fall the same way every time you play or render.</p>`;

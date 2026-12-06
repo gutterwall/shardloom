@@ -5,7 +5,8 @@
 //   on, source (fx.SOURCES: what brings it in, "intensity" by default), mode ("below": quiet passages, slow tempos;
 //   "above": loud passages, fast tempos), level (older projects kept it as "below"), slow (playback speed),
 //   gap (output frames between channels), hold (beats each shard is held), order (the channel that leads, then the
-//   next, then the last). The gap and the order are also the rgb_delay effect's, which works on the layers.
+//   next, then the last). The gap and the order are also the rgb_delay effect's, which works on the layers, and the
+//   speed, gap, hold and order are the Colour delay shard effect's (events.EVENTS.prism), which takes over one layer.
 
 import { rand, pmod, pyround } from "./rand.js";
 import { SOURCES, holds } from "./fx.js";
@@ -97,11 +98,11 @@ export class Prism {
     return before + (now - before) * smooth(b - k);
   }
 
-  _draw(h, ids, salt) {
+  _draw(h, ids, salt, ...more) {
     const e = this.engine;
     // Calm shards (little movement) come up most, as the intensity choice does in a quiet part.
     const weights = ids.map(i => Math.exp(-(((e.shards.get(i).energy ?? 0.5) / 0.35) ** 2)) + 0.05);
-    let pick = rand(e.project.seed, h, salt) * weights.reduce((a, w) => a + w, 0);
+    let pick = rand(e.project.seed, h, salt, ...more) * weights.reduce((a, w) => a + w, 0);
     for (let k = 0; k < ids.length; k++) {
       pick -= weights[k];
       if (pick <= 0) return ids[k];
@@ -110,31 +111,51 @@ export class Prism {
   }
 
   // The shard held during hold h (beats h * hold to (h + 1) * hold): with three shards or more, never the one held
-  // just before.
-  shard(h) {
+  // just before. lane: for the Colour delay shard effect on that layer, from the layer's own shards.
+  shard(h, lane = null) {
     const e = this.engine;
-    const playing = e.project.lanes.filter(lane => !lane.mute);
-    const lanes = playing.length ? playing : e.project.lanes;
-    const ids = lanes.length ? e._candidates(lanes[0]) : [...e.shards.keys()];
-    if (pmod(h, 2) === 0 || ids.length === 1) return this._draw(h, ids, 131);
+    let ids, more;
+    if (lane === null) {
+      const playing = e.project.lanes.filter(ln => !ln.mute);
+      const lanes = playing.length ? playing : e.project.lanes;
+      ids = lanes.length ? e._candidates(lanes[0]) : [...e.shards.keys()];
+      more = [];
+    } else {
+      ids = e._candidates(e.project.lanes[lane]);
+      more = [lane + 1];
+    }
+    if (pmod(h, 2) === 0 || ids.length === 1) return this._draw(h, ids, 131, ...more);
     // The odd holds pick from what the even ones on either side don't, so no shard is held twice running.
-    const either = [this._draw(h - 1, ids, 131), this._draw(h + 1, ids, 131)];
+    const either = [this._draw(h - 1, ids, 131, ...more), this._draw(h + 1, ids, 131, ...more)];
     const rest = ids.filter(i => !either.includes(i));
-    return this._draw(h, rest.length ? rest : ids.filter(i => i !== either[0]), 137);
+    return this._draw(h, rest.length ? rest : ids.filter(i => i !== either[0]), 137, ...more);
   }
 
-  // [shard, frame] the colour delay shows at time t.
-  frame(t, s) {
+  // [shard, frame] the colour delay shows at time t (on that layer, for the shard effect).
+  frame(t, s, lane = null) {
     const e = this.engine;
     const b = e.beats(t);
     const hold = s.hold;
     const h = Math.floor(b / hold);
-    const shard = this.shard(h);
+    const shard = this.shard(h, lane);
     const length = Math.max(1, e.lengths.get(shard) || 1);
     const t0 = e.timeOfStep(h * hold * e.project.steps_per_beat);
-    const start = Math.trunc(rand(e.project.seed, h, 139) * length) % length;
+    const more = lane === null ? [] : [lane + 1];
+    const start = Math.trunc(rand(e.project.seed, h, 139, ...more) * length) % length;
     const n = Math.floor(Math.max(0, t - t0) * e.poolFps * s.slow);
     return [shard, bounce(start + n, length)];
+  }
+
+  // The [shard, frame] of red, green and blue at time t.
+  frames(t, s, lane = null) {
+    const gap = s.gap / Math.max(1, Number(this.engine.project.fps));
+    return ["r", "g", "b"].map(c => this.frame(t - s.order.indexOf(c) * gap, s, lane));
+  }
+
+  // The Colour delay shard effect on layer lane at time t: the [shard, frame] of red, green and blue.
+  layer(t, lane) {
+    if (!this.engine.shards.size) return null;
+    return this.frames(t, settings(this.engine.project), lane);
   }
 
   // {amount: 0..1, frames: the [shard, frame] of red, green and blue} at time t, or null when off.
@@ -144,7 +165,6 @@ export class Prism {
     if (!s.on || !e.shards.size) return null;
     const amount = this.amount(t, s);
     if (amount <= 0) return null;
-    const gap = s.gap / Math.max(1, Number(e.project.fps));
-    return { amount, frames: ["r", "g", "b"].map(c => this.frame(t - s.order.indexOf(c) * gap, s)) };
+    return { amount, frames: this.frames(t, s) };
   }
 }

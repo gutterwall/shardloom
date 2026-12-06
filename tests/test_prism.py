@@ -139,3 +139,82 @@ def test_the_renderer_takes_each_colour_from_its_own_frame():
     # Half way: half the layers' picture (frame 20 of shard 0: 200 grey) and half the colour delay.
     assert list(draw(0.5)) == pytest.approx([115.5, 136, 160], abs=1.5)
     ctx.release()
+
+
+# ---- the Colour delay shard effect: takes over one layer when it strikes ----------------------------------------
+
+def three_layers(prism_fx, **prism):
+    p = Project(seed=5)
+    p.lanes = [Lane("L0"), Lane("L1", blend="screen"), Lane("L2", blend="add")]
+    p.patterns = [Pattern("A", 16, [[Step(on=True) for _ in range(16)] for _ in range(3)])]
+    p.prism = {**prismlib.default_prism(), **prism}
+    p.shard_fx = {"prism": {"rate": 1.0, "sync": 0.0, **prism_fx}}
+    p.normalise()
+    return p
+
+
+def taken(st):
+    """The layers the Colour delay effect has taken over in a frame state (their red is the layer's input)."""
+    return [li for li, lane in enumerate(st.lanes) if lane.delayed and lane.delayed["order"] == "rgb"
+            and lane.voice is not None and lane.voice.t0 == st.t]
+
+
+def test_the_shard_effect_takes_over_the_chosen_layer_with_the_colour_delay():
+    p = three_layers({"layer": 2}, gap=6, order="gbr", slow=0.5, hold=4)
+    e = engine(p)
+    plain = engine(three_layers({"rate": 0.0}))
+    seen = 0
+    for t in np.arange(0.0, 60.0, 0.1):
+        st = e.state(t)
+        if "prism" not in st.events:
+            continue
+        seen += 1
+        assert taken(st) == [1]
+        lane = st.lanes[1]
+        frames = e.prism.layer(t, 1)
+        # The colour delay's frames, whatever the takeover's on and level are, in its own colour order.
+        assert [(lane.voice.shard, lane.frame)] + list(lane.delayed["frames"]) == frames
+        gap = 6 / p.fps
+        assert frames == [e.prism.frame(t - "gbr".index(c) * gap, prismlib.settings(p), 1) for c in "rgb"]
+        assert 0.0 < lane.fx["rgb_delay"] <= 1.0
+        # The other layers play as they would without it.
+        other = plain.state(t)
+        for li in (0, 2):
+            assert (st.lanes[li].voice.shard, st.lanes[li].frame) == (other.lanes[li].voice.shard, other.lanes[li].frame)
+        assert st.prism is None      # the takeover of the whole picture stays off
+    assert seen > 50
+
+
+def test_a_random_layer_each_strike_and_never_a_muted_one():
+    p = three_layers({"layer": 0, "rate": 0.6})
+    p.lanes[0].mute = True
+    e = engine(p)
+    layers = set()
+    for t in np.arange(0.0, 60.0, 0.1):
+        st = e.state(t)
+        if "prism" in st.events:
+            got = taken(st)
+            assert len(got) == 1
+            layers.update(got)
+    assert layers == {1, 2}
+    # A chosen layer that is muted falls back to a random one that plays.
+    p.shard_fx["prism"]["layer"] = 1
+    e = engine(p)
+    assert all(taken(st) in ([1], [2]) for st in (e.state(t) for t in np.arange(0.0, 30.0, 0.2))
+               if "prism" in st.events)
+
+
+def test_the_shard_effect_follows_its_layers_shards_and_is_the_same_from_any_point():
+    p = three_layers({"layer": 3}, hold=2)
+    p.lanes[2].shards = [1, 2, 3]
+    e = engine(p)
+    times = [t for t in np.arange(0.0, 60.0, 0.25) if "prism" in e.state(t).events]
+    assert times
+    for t in times:
+        assert all(s in (1, 2, 3) for s, _ in e.prism.layer(t, 2))
+    forward = [(st.lanes[2].voice.shard, st.lanes[2].frame, tuple(st.lanes[2].delayed["frames"]))
+               for st in (e.state(t) for t in times)]
+    e2 = engine(p)
+    backward = [(st.lanes[2].voice.shard, st.lanes[2].frame, tuple(st.lanes[2].delayed["frames"]))
+                for st in (e2.state(t) for t in reversed(times))]
+    assert forward == backward[::-1]

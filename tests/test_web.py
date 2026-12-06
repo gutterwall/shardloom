@@ -251,6 +251,26 @@ def test_triggers_and_the_colour_delay_effect_match(page, analysed):
     compare_engine(page, analysed, p, times[::3], tol=1e-4)
 
 
+def test_colour_delay_shard_effect_matches(page, analysed):
+    """The Colour delay shard effect takes over the same layer with the same frames on the phone."""
+    from shardloom import prism as prismlib
+
+    p = starter_project("", "pool", 3, seed=19)
+    p.lanes[1].sources = ["s2"]
+    p.prism = {**prismlib.default_prism(), "gap": 5, "order": "brg", "hold": 2, "slow": 0.4}
+    p.shard_fx = {"prism": {"rate": 0.9, "sync": 1.0, "layer": 2}, "mirror": {"rate": 0.5, "layers": 2}}
+    times = [i * 0.05 for i in range(500)]
+    compare_engine(page, analysed, p, times)
+    sts = [Engine(p, shards(), analysed[0]).state(t) for t in times[::5]]
+    assert any("prism" in st.events and st.lanes[1].delayed for st in sts)
+    # A random layer each strike, with one muted, and the takeover of the whole picture on as well.
+    p.shard_fx["prism"]["layer"] = 0
+    p.lanes[0].mute = True
+    p.prism = {**p.prism, "on": True, "level": 0.5}
+    compare_engine(page, analysed, p, times[::2])
+    compare_engine(page, analysed, p, [13.3, 4.1, 22.0, 9.95])
+
+
 def test_colour_delay_effect_draws_the_same_picture(page):
     """A layer's colour delay effect on the phone takes each colour from its own frame, as on the desktop."""
     from shardloom import fx as fxlib

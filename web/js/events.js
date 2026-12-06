@@ -1,6 +1,7 @@
 // Shard effects: glitches, analog faults, film burns, fireworks and explosions that strike now and then,
 // Colour effects that follow the music, and One layer effects (lens, mirror) that land on layers instead of the
-// whole picture. As events.py on the desktop; settings in project.shard_fx[name]:
+// whole picture, and Colour delay (prism), which takes over one layer with the colour delay (prism.js) while it
+// strikes. As events.py on the desktop; settings in project.shard_fx[name]:
 //   rate 0..1 how often, sync -1..1 between / any / on the pulses, strength 0..1 how hard, and an effect's options;
 //   when: "always", or a music source (fx.SOURCES) it strikes only while it is when_mode ("above" / "below")
 //   when_level: fast or slow tempo, high or low energy and so on.
@@ -48,12 +49,17 @@ export const EVENTS = {
   // After visuals for the same reason.
   erase: E("Tape erase", "Analog", "Worn, half-erased tape: blocky snow eats in from the edges and the dark " +
     "parts, with dropouts", 1.2, "swell"),
+  // After erase for the same reason. Its layer: 1, 2, 3 ... or 0 for a random one each strike (prismLayer()).
+  prism: E("Colour delay", "Colour delay", "Takes over a layer with one shard played slowly, its red, green " +
+    "and blue from frames apart: what moves splits into its colours", 6.0, "flat", "", false, 0.25, true,
+    { layer: 0, strength: 1.0 }),
 };
 export const NAMES = Object.keys(EVENTS);
 // The whole-picture ones, in shaders.EVENTS order.
 export const PICTURE = NAMES.filter(n => !EVENTS[n].layer && !EVENTS[n].stack);
-export const LAYER = NAMES.filter(n => EVENTS[n].layer);      // the One layer ones
-export const GROUPS = ["Digital glitch", "Analog", "Film", "Pyrotechnics", "Colour", "One layer", "Visuals"];
+export const LAYER = NAMES.filter(n => EVENTS[n].layer);      // the ones that land on layers (One layer, Colour delay)
+export const GROUPS = ["Digital glitch", "Analog", "Film", "Pyrotechnics", "Colour", "One layer", "Visuals",
+  "Colour delay"];
 
 export const MIRROR_STYLES = ["mirror", "quad", "kaleido"];   // shaders.EFFECTS fold_style 0, 1, 2
 export const MIRROR_ZOOMS = ["middle", "edges", "none"];
@@ -114,6 +120,15 @@ export function strobe(project, beats, sd) {
   const phase = beats * f;
   const k = Math.floor(phase);
   return [phase - k < 0.5, rand(project.seed, 6007, k, Math.floor(sd * 1e6))];
+}
+
+// The layer a Colour delay strike with seed sd takes over: its layer setting (1, 2, 3 ...) when that layer plays, else
+// (0, or a muted or missing layer) one of the playing layers picked by the seed; null when none plays.
+export function prismLayer(project, sd) {
+  const want = pyround(Number(setting(project, "prism").layer ?? 0));
+  if (want >= 1 && want <= project.lanes.length && !project.lanes[want - 1].mute) return want - 1;
+  if (!project.lanes.some(lane => !lane.mute)) return null;
+  return pickLayers(project, "prism", sd, 1)[0];
 }
 
 // layer index -> the shader settings of the One layer effects striking it (see shaders.EFFECTS).

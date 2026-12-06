@@ -5,7 +5,7 @@ import * as fxlib from "./fx.js";
 import * as pacelib from "./pace.js";
 import { Step } from "./project.js";
 import { rand, pmod, pyround } from "./rand.js";
-import { EVENTS, LAYER, Scheduler, layerStrikes, setting } from "./events.js";
+import { EVENTS, LAYER, Scheduler, layerStrikes, prismLayer, setting } from "./events.js";
 import * as visuallib from "./visuals.js";
 import { Prism, settings as prismSettings } from "./prism.js";
 
@@ -349,9 +349,15 @@ export class Engine {
     // The colour delay on the whole picture is drawn on every layer.
     const everywhere = master.rgb_delay ? { rgb_delay: master.rgb_delay } : {};
     const delay = prismSettings(p);
+    let taken = null, took = null;
+    if (hits.prism) {
+      taken = prismLayer(p, hits.prism[2]);
+      took = taken !== null ? this.prism.layer(t, taken) : null;
+      if (!took) taken = null;
+    }
     const lanes = p.lanes.map((lane, li) => {
-      const [voice, frame] = this.laneFrame(li, t);
-      const fx = fxlib.add(lane.fx, voice ? voice.fx : {}, mods.all, mods[`lane${li}`], everywhere);
+      let [voice, frame] = this.laneFrame(li, t);
+      let fx = fxlib.add(lane.fx, voice ? voice.fx : {}, mods.all, mods[`lane${li}`], everywhere);
       let delayed = null;
       if (voice && !lane.mute && (fx.rgb_delay || 0) > 0) {
         const gap = delay.gap / Math.max(1, Number(p.fps));
@@ -360,6 +366,15 @@ export class Engine {
           return v ? [v.shard, f] : [voice.shard, frame];
         });
         delayed = { frames, order: delay.order };
+      }
+      if (li === taken && !lane.mute) {
+        // The Colour delay shard effect takes this layer over: red from the layer's input, green and blue from its
+        // colour delay frames.
+        const [shard, f] = took[0];
+        voice = { lane: li, step: voice ? voice.step : g, shard, t0: t, t1: t, speed: 1, reverse: false, start: f, fx: {} };
+        frame = f;
+        fx = { ...fx, rgb_delay: fxlib.clamp01(hits.prism[0]) };
+        delayed = { frames: took.slice(1), order: "rgb" };
       }
       return { voice: lane.mute ? null : voice, frame, fx, opacity: lane.opacity, blend: lane.blend,
         strike: strikes[li] || {}, delayed };

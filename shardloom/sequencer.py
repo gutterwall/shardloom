@@ -18,7 +18,7 @@ from . import fx as fxlib
 from . import pace as pacelib
 from . import prism as prismlib
 from . import visuals as visuallib
-from .events import EVENTS, LAYER, Scheduler, layer_strikes
+from .events import EVENTS, LAYER, Scheduler, layer_strikes, prism_layer
 
 CHOICES = ["random", "bag", "no_repeat", "intensity"]
 PROJECT_FILE = "project.json"
@@ -694,6 +694,12 @@ class Engine:
         # The colour delay on the whole picture is drawn on every layer.
         everywhere = {"rgb_delay": master["rgb_delay"]} if master.get("rgb_delay") else {}
         delay = prismlib.settings(p)
+        taken, took = None, None
+        if "prism" in hits:
+            taken = prism_layer(p, hits["prism"][2])
+            took = self.prism.layer(t, taken) if taken is not None else None
+            if not took:
+                taken = None
         lanes = []
         for li, lane in enumerate(p.lanes):
             voice, frame = self.lane_frame(li, t)
@@ -706,6 +712,13 @@ class Engine:
                     v, f = self.lane_frame(li, t - k * gap)
                     frames.append((v.shard, f) if v else (voice.shard, frame))
                 delayed = {"frames": frames, "order": delay["order"]}
+            if li == taken and not lane.mute:
+                # The Colour delay shard effect takes this layer over: red from the layer's input, green and blue
+                # from its colour delay frames.
+                (shard, frame), rest = took[0], took[1:]
+                voice = Voice(li, voice.step if voice else g, shard, t, t, 1.0, False, frame, {})
+                lane_fx = {**lane_fx, "rgb_delay": fxlib.clamp01(hits["prism"][0])}
+                delayed = {"frames": rest, "order": "rgb"}
             lanes.append(LaneState(None if lane.mute else voice, frame, lane_fx, lane.opacity, lane.blend,
                                    strikes.get(li, {}), delayed))
         bar = int(math.floor(max(0.0, self.beats(t)) / 4))

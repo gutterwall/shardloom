@@ -1600,6 +1600,8 @@ class Editor:
                 self.mirror_options(events.setting(p, "mirror"))
             if group == "Visuals":
                 self.visual_options(events.setting(p, "visuals"))
+            if group == "Colour delay":
+                self.prism_options(events.setting(p, "prism"))
         imgui.spacing()
         imgui.text_disabled("Strikes fall the same way every time you play or render.")
 
@@ -1710,6 +1712,49 @@ class Editor:
         imgui.pop_id()
         if changed:
             self.save_shard_fx("visuals", s)
+
+    def prism_options(self, s: dict) -> None:
+        """The Colour delay shard effect's own settings: the layer it takes over, and the colour delay's speed,
+        hold, frames apart and colour order (shared with the takeover in Shard timing)."""
+        from .player import delay_options
+
+        p = self.project
+        imgui.push_id("prism_options")
+        imgui.spacing()
+        imgui.indent()
+        w = imgui.get_content_region_avail().x * 0.6
+        n = len(p.lanes)
+        labels = ["a random layer"] + [f"layer {i + 1}: {lane.name}" for i, lane in enumerate(p.lanes)]
+        k = int(round(float(s.get("layer", 0))))
+        k = k if 0 <= k <= n else 0
+        imgui.set_next_item_width(w)
+        ch, k = imgui.combo("takes over", k, labels)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("The layer each strike takes over, or a random one each time (how often is the chance\n"
+                              "of a strike). It plays under that layer's blend, opacity and effects.")
+        if ch:
+            s["layer"] = k
+            self.save_shard_fx("prism", s)
+        d = prismlib.settings(p)
+        imgui.set_next_item_width(w)
+        ch1, slow = imgui.slider_float("speed##prismfx", float(d["slow"]), 0.05, 1.0, f"{d['slow'] * 100:.0f}%%")
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How fast the shard plays: 25% is a quarter of its speed.")
+        holds = prismlib.HOLDS
+        h = holds.index(d["hold"]) if d["hold"] in holds else 2
+        imgui.set_next_item_width(w)
+        ch2, h = imgui.combo("hold each shard##prismfx", h, [f"{x} beats" for x in holds])
+        if ch1 or ch2:
+            p.prism = {**d, "slow": round(slow, 2), "hold": holds[h]}
+        imgui.push_id("prismfx_delay")
+        delay_options(p, w)
+        imgui.pop_id()
+        imgui.push_style_color(imgui.Col_.text, imgui.get_style_color_vec4(imgui.Col_.text_disabled))
+        imgui.text_wrapped("Shared with the Colour delay takeover in Shard timing, which still comes in by itself "
+                           "when the music goes above or below its level.")
+        imgui.pop_style_color()
+        imgui.unindent()
+        imgui.pop_id()
 
     def mirror_options(self, s: dict) -> None:
         """The mirror's own settings, under the One layer effects."""
