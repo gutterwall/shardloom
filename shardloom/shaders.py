@@ -38,6 +38,18 @@ uniform float fold_zoom;     // > 0 zooms in from the middle, < 0 brings mirrore
 uniform float fold_turn;     // radians
 uniform float fold_leaves;   // 0..1: how far each leaf turns over its own mix of red, green and blue
 uniform float fold_seed;     // the leaves' colours
+uniform float facet;         // kaleidoscope prism (a multi-image prism filter), 0..1
+uniform float facet_style;   // 0 ring (a middle face and a ring of faces), 1 row (parallel faces), 2 fractal
+uniform float facet_count;   // faces round the ring or in the row
+uniform float facet_spread;  // how far apart the images sit, 0..1 and a little over on the beat
+uniform float facet_turn;    // radians
+uniform float facet_fringe;  // 0..1: how far the glass splits each image into its colours
+uniform float grate;         // diffraction grating, 0..1
+uniform float grate_style;   // 0 lines (grooves one way), 1 cross (two ways, as rave glasses), 2 star (three ways)
+uniform float grate_orders;  // rainbows on each side of a light, 1..3
+uniform float grate_spread;  // how far apart the rainbows sit, 0..1 and a little over on the beat
+uniform float grate_level;   // how bright a part must be to throw rainbows, 0..1
+uniform float grate_turn;    // radians
 in vec2 uv;
 out vec4 color;
 
@@ -93,6 +105,101 @@ vec2 folded(vec2 p, float aspect, out float leaf) {
     return q / vec2(aspect, 1.0) + 0.5;
 }
 
+// One face of a kaleidoscope prism, for centred point q (aspect corrected): where it reads the picture, and how far q
+// is from the face's edge.
+vec2 prism_face(vec2 q, float spread, out float edge) {
+    float tau = 6.2831853;
+    float n = max(facet_count, 2.0);
+    float cs = cos(facet_turn), sn = sin(facet_turn);
+    if (facet_style > 0.5 && facet_style < 1.5) {
+        // Parallel faces in a row: each shows the picture moved along by its distance from the middle.
+        vec2 r = mat2(cs, sn, -sn, cs) * q;
+        float w = mix(0.42, 0.24, clamp(spread, 0.0, 1.0));
+        float j = clamp(floor(r.x / w + n * 0.5), 0.0, n - 1.0);
+        float mid = (j - (n - 1.0) * 0.5) * w;
+        float d = abs(r.x - mid);
+        edge = (j < 0.5 && r.x < mid) || (j > n - 1.5 && r.x > mid) ? 1.0 : w * 0.5 - d;
+        r.x -= mid * (0.5 + 0.7 * spread);
+        return mat2(cs, -sn, sn, cs) * r;
+    }
+    // A middle face with a ring of faces round it, each showing the picture moved out towards its side; the fractal
+    // looks through the faces again, smaller each time: images within images.
+    edge = 1.0;
+    float inner = 0.2 + 0.1 * (1.0 - clamp(spread, 0.0, 1.0));
+    float off = 0.28 + 0.36 * spread;
+    float wedge = tau / n;
+    int depth = facet_style > 1.5 ? 4 : 1;
+    float scale = 1.0;
+    for (int i = 0; i < 4; i++) {
+        if (i >= depth) break;
+        float r = length(q);
+        if (r < inner) {
+            edge = min(edge, (inner - r) / scale);
+            break;
+        }
+        float a = atan(q.y, q.x) - facet_turn;
+        float k = floor(a / wedge + 0.5);
+        float side = k * wedge + facet_turn;
+        edge = min(edge, min((0.5 - abs(a / wedge - k)) * wedge * r, r - inner) / scale);
+        q -= vec2(cos(side), sin(side)) * off;
+        if (depth > 1) {
+            q *= 1.45;
+            scale *= 1.45;
+        }
+    }
+    return q;
+}
+
+// The picture through a kaleidoscope prism: the face's image, its red and blue spread a little apart by the glass,
+// and a dark line where two faces meet.
+vec3 through_prism(vec2 p, float aspect) {
+    vec2 q = (p - 0.5) * vec2(aspect, 1.0);
+    float edge;
+    vec2 s = prism_face(q, facet_spread, edge) - q;
+    float split = 0.07 * facet_fringe;
+    vec2 k = vec2(aspect, 1.0);
+    vec3 c = vec3(fetch((q + s * (1.0 - split)) / k + 0.5).r, fetch((q + s) / k + 0.5).g,
+                  fetch((q + s * (1.0 + split)) / k + 0.5).b);
+    return c * (1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.007, edge)));
+}
+
+// A rainbow colour for t, 0 (violet) .. 1 (red).
+vec3 rainbow(float t) {
+    float h = (1.0 - t) * 0.75;
+    return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+}
+
+// How much light a diffraction grating spreads from point p: only the parts brighter than grate_level.
+float grating_light(vec2 p) {
+    vec3 c = fetch(p);
+    float l = max(c.r, max(c.g, c.b));
+    return pow(max(l - grate_level, 0.0) / max(1.0 - grate_level, 0.05), 2.0);
+}
+
+// The rainbows a diffraction grating throws onto p from the lights around it: along each way the grooves run, on both
+// sides of every light, one rainbow per order, each further out and fainter, red bent furthest and violet least.
+vec3 diffracted(vec2 p, float aspect) {
+    int ways = grate_style < 0.5 ? 1 : grate_style < 1.5 ? 2 : 3;
+    float apart = 3.14159265 / float(ways);
+    vec3 sum = vec3(0.0);
+    // Each pixel starts the colours at its own point, so the rainbows come out smooth rather than as separate dots.
+    float shift = fract(dot(floor(p * res), vec2(0.7548777, 0.5698403)));
+    for (int w = 0; w < 3; w++) {
+        if (w >= ways) break;
+        float a = grate_turn + float(w) * apart;
+        vec2 dir = vec2(cos(a), sin(a)) / vec2(aspect, 1.0);
+        for (int m = 1; m <= 3; m++) {
+            if (float(m) > grate_orders + 0.5) break;
+            for (int i = 0; i < 8; i++) {
+                float t = (float(i) + shift) / 8.0;
+                float d = float(m) * (0.03 + 0.12 * grate_spread) * (0.55 + 0.45 * t);
+                sum += rainbow(t) * (grating_light(p - dir * d) + grating_light(p + dir * d)) / float(m);
+            }
+        }
+    }
+    return sum * 0.4 / sqrt(float(ways));
+}
+
 void main() {
     vec2 p = uv;
     float aspect = res.x / res.y;
@@ -145,6 +252,8 @@ void main() {
         }
         c = mix(c, f, fold);
     }
+    if (facet > 0.0) c = mix(c, through_prism(p, aspect), facet);
+    if (grate > 0.0) c += grate * diffracted(p, aspect);
 
     if (hue > 0.0) c = hue_rotate(c, hue * 6.2831853);
     float lum = dot(c, vec3(0.299, 0.587, 0.114));

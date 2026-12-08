@@ -58,7 +58,7 @@ def layer(shard, opacity=1.0, blend="normal"):
 
 def test_off_by_default_and_added_after_every_other_effect():
     # After every effect it came after (only Tape erase and Colour delay came later), so their strikes are unchanged.
-    assert events.NAMES[-3:] == ["visuals", "erase", "prism"] and events.EVENTS["visuals"].group == "Visuals"
+    assert events.NAMES[-5:] == ["visuals", "erase", "prism", "facets", "grating"] and events.EVENTS["visuals"].group == "Visuals"
     assert "visuals" not in events.PICTURE and events.PICTURE[-1] == "erase" and len(events.PICTURE) == 18
     e = engine()
     e.project.shard_fx = {}

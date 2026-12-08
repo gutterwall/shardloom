@@ -17,7 +17,7 @@ The shader for the whole-picture ones is shaders.EVENTS; the index of each here 
 Colour flip is a strobe: while it strikes it flashes on and off in time with the beats, and each flash
 turns over one or more of the red, green and blue channels, a new mix each time (flip_channels()).
 
-The One layer effects (lens, mirror) strike the same way but land on one or more of the layers instead of
+The One layer effects (lens, mirror, facets, grating) strike the same way but land on one or more of the layers instead of
 the whole picture: layer_strikes() says which layers and how, and shaders.EFFECTS draws them on each layer.
 
 The Visuals effect (MilkDrop-style visuals) strikes the same way too, and is drawn into the layer stack:
@@ -96,6 +96,15 @@ EVENTS = {
     "prism": Event("Colour delay", "Colour delay", "Takes over a layer with one shard played slowly, its red, green "
                    "and blue from frames apart: what moves splits into its colours", 6.0, "flat", peak=0.25,
                    layer=True, options={"layer": 0, "strength": 1.0}),
+    # After prism for the same reason.
+    "facets": Event("Kaleidoscope prism", "One layer", "Splits layers into many images, as a multi-image prism "
+                    "filter does: a ring of them round the middle, a row, or images within images, with rainbow edges",
+                    4.0, "flat", layer=True,
+                    options={"style": "ring", "faces": 6, "spread": 0.5, "fringe": 0.4, "layers": 1, "beat": True}),
+    # After facets for the same reason.
+    "grating": Event("Diffraction grating", "One layer", "Rainbows spread out from the lights, as through diffraction "
+                     "(rave) glasses: repeating rainbows one way, crossed, or in a star", 4.0, "flat", layer=True,
+                     options={"style": "cross", "orders": 2, "spread": 0.5, "level": 0.8, "layers": 1, "beat": True}),
 }
 NAMES = list(EVENTS)
 # The whole-picture ones, in shaders.EVENTS order.
@@ -105,6 +114,8 @@ GROUPS = ["Digital glitch", "Analog", "Film", "Pyrotechnics", "Colour", "One lay
 
 MIRROR_STYLES = ["mirror", "quad", "kaleido"]           # shaders.EFFECTS fold_style 0, 1, 2
 MIRROR_ZOOMS = ["middle", "edges", "none"]
+FACET_STYLES = ["ring", "row", "fractal"]               # shaders.EFFECTS facet_style 0, 1, 2
+GRATING_STYLES = ["lines", "cross", "star"]             # shaders.EFFECTS grate_style 0, 1, 2
 FLASHES = [1, 2, 4]                                     # Colour flip flashes per beat
 
 
@@ -160,7 +171,7 @@ def strobe(project, beats: float, sd: float) -> tuple[bool, float]:
 def pick_layers(project, name: str, seed: float, count: int) -> list[int]:
     """Which layers a strike of a One layer effect lands on: count of them, from its seed.
 
-    The lens goes on the overlay layers (above the first) when there are any; the mirror on any layer."""
+    The lens goes on the overlay layers (above the first) when there are any; the others on any layer."""
     from .sequencer import rand
 
     lanes = [li for li, lane in enumerate(project.lanes) if not lane.mute]
@@ -218,6 +229,42 @@ def layer_strikes(project, hits: dict, beats: float) -> dict[int, dict[str, floa
             out.setdefault(li, {}).update({"fold": amount, "fold_style": float(style), "fold_segments": segments,
                                            "fold_zoom": zoom, "fold_turn": turn % math.tau,
                                            "fold_leaves": leaves, "fold_seed": leaf_seed})
+    hit = hits.get("facets")
+    if hit:
+        amount, age, sd = hit
+        s = setting(project, "facets")
+        style = FACET_STYLES.index(s["style"]) if s["style"] in FACET_STYLES else 0
+        faces = float(min(8, max(3, int(round(float(s["faces"]))))))
+        spread = min(1.0, max(0.0, float(s["spread"])))
+        if s["beat"]:
+            frac = beats - math.floor(beats)
+            spread *= 1.0 + 0.35 * (1.0 - frac) ** 2             # the images spring apart on each beat
+            turn = math.floor(beats) * math.pi / faces           # and the glass turns half a face each beat
+        else:
+            spread *= 0.6 + 0.4 * math.sin(math.pi * min(1.0, max(0.0, age)))   # they drift apart and back
+            turn = age * 0.8
+        turn += sd * math.tau
+        for li in pick_layers(project, "facets", sd, int(s["layers"])):
+            out.setdefault(li, {}).update({"facet": amount, "facet_style": float(style), "facet_count": faces,
+                                           "facet_spread": spread, "facet_turn": turn % math.tau,
+                                           "facet_fringe": min(1.0, max(0.0, float(s["fringe"])))})
+    hit = hits.get("grating")
+    if hit:
+        amount, age, sd = hit
+        s = setting(project, "grating")
+        style = GRATING_STYLES.index(s["style"]) if s["style"] in GRATING_STYLES else 1
+        spread = min(1.0, max(0.0, float(s["spread"])))
+        if s["beat"]:
+            frac = beats - math.floor(beats)
+            spread *= 1.0 + 0.4 * (1.0 - frac) ** 2             # the rainbows flare out on each beat
+        else:
+            spread *= 0.7 + 0.3 * math.sin(math.pi * min(1.0, max(0.0, age)))   # they stretch out and back
+        turn = sd * math.tau + age * 0.3                         # the glasses tilt a little through the strike
+        for li in pick_layers(project, "grating", sd, int(s["layers"])):
+            out.setdefault(li, {}).update({"grate": amount, "grate_style": float(style),
+                                           "grate_orders": float(min(3, max(1, int(round(float(s["orders"])))))),
+                                           "grate_spread": spread, "grate_turn": turn % math.tau,
+                                           "grate_level": min(0.95, max(0.0, float(s["level"])))})
     return out
 
 

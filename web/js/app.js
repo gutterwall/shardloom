@@ -1024,6 +1024,50 @@ function MirrorOptions({ s, save }) {
       Off: it zooms and turns smoothly through the strike.</p>`;
 }
 
+// The kaleidoscope prism's own settings, under its sliders.
+function FacetOptions({ s, save }) {
+  const set = (k, v) => { s[k] = v; save(); };
+  const n = Math.max(1, S.project.lanes.length);
+  return html`
+    <${Field} label="style"><${Select} value=${s.style}
+      options=${[["ring", "Ring (a middle and a ring round it)"], ["row", "Row (side by side)"],
+        ["fractal", "Fractal (images within images)"]]}
+      on=${v => set("style", v)} /></${Field}>
+    <${Slider} label="images" value=${s.faces} min=${3} max=${8} step=${1} fmt=${v => v}
+      on=${v => set("faces", v)} title="How many faces the glass has round the ring, or side by side." />
+    <${Slider} label="spread" value=${s.spread} on=${v => set("spread", Math.round(v * 1000) / 1000)}
+      title="How far apart the images sit." />
+    <${Slider} label="rainbow" value=${s.fringe} fmt=${v => (v <= 0 ? "off" : v.toFixed(2))}
+      on=${v => set("fringe", Math.round(v * 1000) / 1000)}
+      title="How far the glass splits each image into its colours, more towards the outside." />
+    <${Slider} label="layers" value=${Math.min(s.layers, n)} min=${1} max=${n} step=${1} fmt=${v => v}
+      on=${v => set("layers", v)} title="How many layers each strike splits." />
+    <${Check} label="On the beat" value=${!!s.beat} on=${v => set("beat", v)} />
+    <p class="faint">On the beat: the images spring apart on every beat and the glass turns half a face.
+      Off: they drift apart and back and the glass turns slowly through the strike.</p>`;
+}
+
+// The diffraction grating's own settings, under its sliders.
+function GratingOptions({ s, save }) {
+  const set = (k, v) => { s[k] = v; save(); };
+  const n = Math.max(1, S.project.lanes.length);
+  return html`
+    <${Field} label="style"><${Select} value=${s.style}
+      options=${[["lines", "Lines (one way)"], ["cross", "Cross (as rave glasses)"], ["star", "Star (three ways)"]]}
+      on=${v => set("style", v)} /></${Field}>
+    <${Slider} label="rainbows" value=${s.orders} min=${1} max=${3} step=${1} fmt=${v => v}
+      on=${v => set("orders", v)} title="How many rainbows repeat on each side of a light, each further out and fainter." />
+    <${Slider} label="spread" value=${s.spread} on=${v => set("spread", Math.round(v * 1000) / 1000)}
+      title="How far the rainbows reach from the lights." />
+    <${Slider} label="lights from" value=${s.level} max=${0.95} on=${v => set("level", Math.round(v * 1000) / 1000)}
+      title="How bright a part of the picture must be to throw rainbows: high for only the lights, low for more of it." />
+    <${Slider} label="layers" value=${Math.min(s.layers, n)} min=${1} max=${n} step=${1} fmt=${v => v}
+      on=${v => set("layers", v)} title="How many layers each strike goes on." />
+    <${Check} label="On the beat" value=${!!s.beat} on=${v => set("beat", v)} />
+    <p class="faint">On the beat: the rainbows flare out on every beat. Off: they stretch out and back through the
+      strike.</p>`;
+}
+
 // The visuals' own settings: which presets and ways of mixing in a strike may pick. At least one of each stays on.
 function VisualOptions({ s, save }) {
   const group = (key, every, title) => {
@@ -1110,6 +1154,8 @@ function EffectsPanel() {
             set=${(k, v) => { s[`when_${k}`] = v; p.shard_fx[name] = s; changed(); }} />`}
           ${name === "flip" && html`<${FlipOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "mirror" && html`<${MirrorOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
+          ${name === "facets" && html`<${FacetOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
+          ${name === "grating" && html`<${GratingOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "visuals" && html`<${VisualOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "prism" && html`<${PrismOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
         </div>`;

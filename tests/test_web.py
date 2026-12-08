@@ -368,15 +368,133 @@ def test_colour_delay_draws_the_same_picture(page):
     ctx.release()
 
 
+def test_kaleidoscope_prism_draws_the_same_picture(page):
+    """A layer through the kaleidoscope prism on the phone looks as it does on the desktop, in every style."""
+    from shardloom import fx as fxlib
+    from shardloom.renderer import Renderer, headless_context
+    from shardloom.sequencer import FrameState, LaneState, Voice
+
+    try:
+        ctx = headless_context()
+    except Exception as e:
+        pytest.skip(f"no headless OpenGL: {e}")
+
+    class Frames:
+        width, height = 64, 36
+
+        def frame(self, shard, index):
+            img = np.zeros((36, 64, 3), np.uint8)
+            img[:, :32] = (220, 60, 40)
+            img[12:24, 24:40] = (40, 200, 240)
+            return img
+
+    plain = None
+    for style, faces, spread in ((None, 6, 0.5), (0, 6, 0.5), (1, 4, 0.8), (2, 5, 0.3)):
+        strike = {} if style is None else {"facet": 1.0, "facet_style": float(style), "facet_count": float(faces),
+                                           "facet_spread": spread, "facet_turn": 0.7, "facet_fringe": 0.6}
+        r = Renderer(ctx, 64, 36, Frames())
+        st = FrameState(1.0, 0, 0, [LaneState(Voice(0, 0, 0, 0.0, 99.0, 1.0, False, 0, {}), 0, {}, 1.0, "normal",
+                                              strike, None)],
+                        {}, fxlib.PALETTES[0], {"beat_phase": 0.2}, {}, None, None)
+        r.render(st)
+        want = r.read().astype(int)
+        got = js(page, """
+            const c = document.createElement("canvas");
+            const frames = {get: () => { const k = document.createElement("canvas"); k.width = 64; k.height = 36;
+                const g = k.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 64, 36);
+                g.fillStyle = "rgb(220,60,40)"; g.fillRect(0, 0, 32, 36);
+                g.fillStyle = "rgb(40,200,240)"; g.fillRect(24, 12, 16, 12); return k; }};
+            const r = new m.renderer.Renderer(c, 64, 36, frames);
+            const state = {t: 1, step: 0, pattern: 0, palette: m.fx.PALETTES[0], music: {beat_phase: 0.2},
+                lanes: [{voice: {shard: 0, step: 0}, frame: 0, fx: {}, opacity: 1, blend: "normal", strike: arg}],
+                master: {}, events: {}, visual: null, prism: null};
+            r.render(state);
+            const gl = r.gl, px = new Uint8Array(64 * 36 * 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, r.out[r._out].fbo);
+            gl.readPixels(0, 0, 64, 36, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            return {error: gl.getError(), px: Array.from(px)};""", strike)
+        assert got["error"] == 0
+        web = np.flipud(np.array(got["px"], np.int64).reshape(36, 64, 4)[..., :3])
+        if plain is None:
+            plain = want
+        else:
+            assert np.abs(want - plain).mean() > 10, style        # the prism changes the picture
+        assert np.abs(web - want).mean() < 3, (style, np.abs(web - want).mean())
+    ctx.release()
+
+
+def test_diffraction_grating_draws_the_same_picture(page):
+    """The lights' rainbows on the phone look as they do on the desktop, in every style."""
+    from shardloom import fx as fxlib
+    from shardloom.renderer import Renderer, headless_context
+    from shardloom.sequencer import FrameState, LaneState, Voice
+
+    try:
+        ctx = headless_context()
+    except Exception as e:
+        pytest.skip(f"no headless OpenGL: {e}")
+
+    class Frames:
+        width, height = 64, 36
+
+        def frame(self, shard, index):
+            img = np.full((36, 64, 3), 10, np.uint8)
+            img[16:20, 30:34] = 255                    # a light
+            img[4:8, 6:10] = (255, 200, 120)           # a warm one
+            img[24:30, 44:60] = 150                    # grey: too dark to throw rainbows
+            return img
+
+    plain = None
+    for style, orders in ((None, 1), (0, 3), (1, 2), (2, 1)):
+        strike = {} if style is None else {"grate": 1.0, "grate_style": float(style), "grate_orders": float(orders),
+                                           "grate_spread": 0.6, "grate_level": 0.7, "grate_turn": 0.3}
+        r = Renderer(ctx, 64, 36, Frames())
+        st = FrameState(1.0, 0, 0, [LaneState(Voice(0, 0, 0, 0.0, 99.0, 1.0, False, 0, {}), 0, {}, 1.0, "normal",
+                                              strike, None)],
+                        {}, fxlib.PALETTES[0], {"beat_phase": 0.2}, {}, None, None)
+        r.render(st)
+        want = r.read().astype(int)
+        got = js(page, """
+            const c = document.createElement("canvas");
+            const frames = {get: () => { const k = document.createElement("canvas"); k.width = 64; k.height = 36;
+                const g = k.getContext("2d"); g.fillStyle = "rgb(10,10,10)"; g.fillRect(0, 0, 64, 36);
+                g.fillStyle = "#fff"; g.fillRect(30, 16, 4, 4); g.fillStyle = "rgb(255,200,120)"; g.fillRect(6, 4, 4, 4);
+                g.fillStyle = "rgb(150,150,150)"; g.fillRect(44, 24, 16, 6); return k; }};
+            const r = new m.renderer.Renderer(c, 64, 36, frames);
+            const state = {t: 1, step: 0, pattern: 0, palette: m.fx.PALETTES[0], music: {beat_phase: 0.2},
+                lanes: [{voice: {shard: 0, step: 0}, frame: 0, fx: {}, opacity: 1, blend: "normal", strike: arg}],
+                master: {}, events: {}, visual: null, prism: null};
+            r.render(state);
+            const gl = r.gl, px = new Uint8Array(64 * 36 * 4);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, r.out[r._out].fbo);
+            gl.readPixels(0, 0, 64, 36, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            return {error: gl.getError(), px: Array.from(px)};""", strike)
+        assert got["error"] == 0
+        web = np.flipud(np.array(got["px"], np.int64).reshape(36, 64, 4)[..., :3])
+        if plain is None:
+            plain = want
+        else:
+            assert np.abs(want - plain).mean() > 2, style                   # rainbows appear
+            lit = np.abs(want - plain).sum(axis=2) > 30
+            assert len({tuple(np.sign(x - x.mean())) for x in want[lit]}) >= 3, style   # in more than one colour
+            assert (want[25:29, 46:58] == plain[25:29, 46:58]).all(), style     # the grey throws none
+        assert np.abs(web - want).mean() < 3, (style, np.abs(web - want).mean())
+    ctx.release()
+
+
 def test_lens_and_mirror_match(page, analysed):
     p = starter_project("", "pool", 4, seed=7)
     p.lanes[2].mute = True
     p.shard_fx = {"lens": {"rate": 0.9, "sync": 1.0, "strength": 0.8},
                   "mirror": {"rate": 0.8, "style": "quad", "zoom": "edges", "depth": 0.7, "layers": 2, "beat": True,
-                             "leaves": 0.6}}
+                             "leaves": 0.6},
+                  "facets": {"rate": 0.8, "style": "row", "faces": 5, "spread": 0.3, "fringe": 0.7, "layers": 2},
+                  "grating": {"rate": 0.8, "style": "star", "orders": 3, "spread": 0.7, "level": 0.6, "layers": 2}}
     times = [i * 0.04 for i in range(280)]
     compare_engine(page, analysed, p, times)
     p.shard_fx["mirror"].update({"style": "kaleido", "segments": 7, "zoom": "middle", "beat": False, "layers": 9})
+    p.shard_fx["facets"].update({"style": "fractal", "faces": 4, "beat": False, "layers": 9})
+    p.shard_fx["grating"].update({"style": "lines", "orders": 1, "beat": False, "layers": 9})
     compare_engine(page, analysed, p, times)
     assert any(l.strike for t in times for l in Engine(p, shards(), analysed[0]).state(t).lanes)
 
@@ -479,7 +597,9 @@ def test_shaders_compile_and_draw(page):
             lanes: [{voice: {shard: 0, step: 4}, frame: 0, fx, opacity: 1, blend: "screen",
                      strike: {lens: 0.7, lens_r: 1, lens_g: 0.2, lens_b: 0.1, fold: 0.8, fold_style: 2,
                               fold_segments: 6, fold_zoom: -0.4, fold_turn: 1.1, fold_leaves: 0.5,
-                              fold_seed: 0.3}}],
+                              fold_seed: 0.3, facet: 0.6, facet_style: 2, facet_count: 5, facet_spread: 0.7,
+                              facet_turn: 0.4, facet_fringe: 0.5, grate: 0.7, grate_style: 2, grate_orders: 3,
+                              grate_spread: 0.6, grate_level: 0.5, grate_turn: 0.2}}],
             master: {...fx, trails: 0.4, flash: 0.1}, events: all};
         r.render(state);
         const gl = r.gl, px = new Uint8Array(4);
