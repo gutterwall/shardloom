@@ -15,7 +15,8 @@ from .sequencer import FrameState
 
 # The One layer shard effects' uniforms in shaders.EFFECTS, besides lens_rgb (events.layer_strikes).
 LAYER_UNIFORMS = ("lens", "fold", "fold_style", "fold_segments", "fold_zoom", "fold_turn", "fold_leaves",
-                  "fold_seed")
+                  "fold_seed", "facet", "facet_style", "facet_count", "facet_spread", "facet_turn", "facet_fringe",
+                  "grate", "grate_style", "grate_orders", "grate_spread", "grate_level", "grate_turn")
 
 
 def headless_context() -> moderngl.Context:

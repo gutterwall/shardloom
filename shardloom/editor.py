@@ -1598,6 +1598,8 @@ class Editor:
                 self.flip_options(events.setting(p, "flip"))
             if group == "One layer":
                 self.mirror_options(events.setting(p, "mirror"))
+                self.facet_options(events.setting(p, "facets"))
+                self.grating_options(events.setting(p, "grating"))
             if group == "Visuals":
                 self.visual_options(events.setting(p, "visuals"))
             if group == "Colour delay":
@@ -1810,6 +1812,101 @@ class Editor:
         imgui.pop_id()
         if changed:
             self.save_shard_fx("mirror", s)
+
+    def facet_options(self, s: dict) -> None:
+        """The kaleidoscope prism's own settings, under the One layer effects."""
+        imgui.push_id("facet_options")
+        imgui.spacing()
+        imgui.text_disabled("Kaleidoscope prism")
+        imgui.indent()
+        width = imgui.get_content_region_avail().x * 0.6
+        changed = False
+        styles = ["Ring (a middle and a ring round it)", "Row (side by side)", "Fractal (images within images)"]
+        i = events.FACET_STYLES.index(s["style"]) if s["style"] in events.FACET_STYLES else 0
+        imgui.set_next_item_width(width)
+        ch, i = imgui.combo("style", i, styles)
+        if ch:
+            s["style"], changed = events.FACET_STYLES[i], True
+        imgui.set_next_item_width(width)
+        ch, faces = imgui.slider_int("images", int(s["faces"]), 3, 8)
+        if ch:
+            s["faces"], changed = faces, True
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How many faces the glass has round the ring, or side by side.")
+        imgui.set_next_item_width(width)
+        ch, s["spread"] = imgui.slider_float("spread", float(s["spread"]), 0.0, 1.0, "%.2f")
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How far apart the images sit.")
+        imgui.set_next_item_width(width)
+        ch, s["fringe"] = imgui.slider_float("rainbow", float(s["fringe"]), 0.0, 1.0,
+                                             "off" if float(s["fringe"]) <= 0 else "%.2f")
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How far the glass splits each image into its colours, more towards the outside.")
+        n = max(1, len(self.project.lanes))
+        imgui.set_next_item_width(width)
+        ch, layers = imgui.slider_int("layers", min(int(s["layers"]), n), 1, n)
+        if ch:
+            s["layers"], changed = layers, True
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How many layers each strike splits.")
+        ch, s["beat"] = imgui.checkbox("on the beat", bool(s["beat"]))
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("On: the images spring apart on every beat and the glass turns half a face.\n"
+                              "Off: they drift apart and back and the glass turns slowly through the strike.")
+        imgui.unindent()
+        imgui.pop_id()
+        if changed:
+            self.save_shard_fx("facets", s)
+
+    def grating_options(self, s: dict) -> None:
+        """The diffraction grating's own settings, under the One layer effects."""
+        imgui.push_id("grating_options")
+        imgui.spacing()
+        imgui.text_disabled("Diffraction grating")
+        imgui.indent()
+        width = imgui.get_content_region_avail().x * 0.6
+        changed = False
+        styles = ["Lines (one way)", "Cross (as rave glasses)", "Star (three ways)"]
+        i = events.GRATING_STYLES.index(s["style"]) if s["style"] in events.GRATING_STYLES else 1
+        imgui.set_next_item_width(width)
+        ch, i = imgui.combo("style", i, styles)
+        if ch:
+            s["style"], changed = events.GRATING_STYLES[i], True
+        imgui.set_next_item_width(width)
+        ch, orders = imgui.slider_int("rainbows", int(s["orders"]), 1, 3)
+        if ch:
+            s["orders"], changed = orders, True
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How many rainbows repeat on each side of a light, each further out and fainter.")
+        imgui.set_next_item_width(width)
+        ch, s["spread"] = imgui.slider_float("spread", float(s["spread"]), 0.0, 1.0, "%.2f")
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How far the rainbows reach from the lights.")
+        imgui.set_next_item_width(width)
+        ch, s["level"] = imgui.slider_float("lights from", float(s["level"]), 0.0, 0.95, "%.2f")
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How bright a part of the picture must be to throw rainbows:\n"
+                              "high for only the lights, low for more of it.")
+        n = max(1, len(self.project.lanes))
+        imgui.set_next_item_width(width)
+        ch, layers = imgui.slider_int("layers", min(int(s["layers"]), n), 1, n)
+        if ch:
+            s["layers"], changed = layers, True
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How many layers each strike goes on.")
+        ch, s["beat"] = imgui.checkbox("on the beat", bool(s["beat"]))
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("On: the rainbows flare out on every beat.\nOff: they stretch out and back through the strike.")
+        imgui.unindent()
+        imgui.pop_id()
+        if changed:
+            self.save_shard_fx("grating", s)
 
     def flip_options(self, s: dict) -> None:
         """Colour flip's own setting, under the Colour effects."""

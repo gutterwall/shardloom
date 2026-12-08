@@ -144,16 +144,17 @@ def layered(shard_fx, lanes=3, seed=3):
 
 def struck(e, name, t):
     """The layers a One layer effect is on at t, and their shader settings."""
-    key = "lens" if name == "lens" else "fold"
+    key = {"lens": "lens", "mirror": "fold", "facets": "facet", "grating": "grate"}[name]
     return {li: lane.strike for li, lane in enumerate(e.state(t).lanes) if key in lane.strike}
 
 
 def test_layer_effects_are_not_drawn_on_the_whole_picture():
-    assert set(events.LAYER) == {"lens", "mirror", "prism"}
+    assert set(events.LAYER) == {"lens", "mirror", "prism", "facets", "grating"}
     assert events.PICTURE == events.NAMES[:16] + ["flip", "erase"]   # the whole-picture shader's indices are unchanged
     assert all(events.EVENTS[n].group == "One layer" for n in events.LAYER if n != "prism")
-    # The Colour delay effect has its own section, after the visuals, and is the last effect (keeping the others' draws).
-    assert events.GROUPS[-2:] == ["Visuals", "Colour delay"] and events.NAMES[-1] == "prism"
+    # The Colour delay effect has its own section, after the visuals; the kaleidoscope prism and the diffraction
+    # grating come last (keeping the others' draws).
+    assert events.GROUPS[-2:] == ["Visuals", "Colour delay"] and events.NAMES[-3:] == ["prism", "facets", "grating"]
 
 
 def test_the_lens_lands_on_one_overlay_layer_in_a_new_colour_each_time():
@@ -195,11 +196,97 @@ def test_the_mirror_folds_as_many_layers_as_asked():
         assert counts == {min(n, 4)}, n
 
 
+def test_the_kaleidoscope_prism_splits_as_many_layers_as_asked():
+    for n in (1, 2, 5):
+        e = layered({"facets": {"rate": 1.0, "layers": n}}, lanes=4)
+        counts = {len(struck(e, "facets", i / 10)) for i in range(5, 200)} - {0}
+        assert counts == {min(n, 4)}, n
+
+
+def test_the_kaleidoscope_prism_settings_reach_the_shader():
+    e = layered({}, lanes=1)
+    for style, want in (("ring", 0.0), ("row", 1.0), ("fractal", 2.0), ("nonsense", 0.0)):
+        e.project.shard_fx = {"facets": {"style": style, "faces": 11, "fringe": 1.7, "strength": 0.6}}
+        e.events.fire("facets", 1.0)
+        s = struck(e, "facets", 1.5)[0]
+        assert s["facet_style"] == want and s["facet_count"] == 8 and s["facet_fringe"] == 1.0   # kept in range
+        assert 0.0 < s["facet"] <= 0.6 and 0.0 <= s["facet_turn"] < math.tau
+
+
+def test_the_kaleidoscope_prism_moves_on_the_beat():
+    # A beat every 0.5 s from 0.37 s. On the beat: the spread is widest right after each beat and the glass turns
+    # half a face across each beat only. Off it: the spread swells and falls once and the glass turns smoothly.
+    def run(beat):
+        e = layered({}, lanes=1)
+        e.project.shard_fx = {"facets": {"faces": 6, "spread": 0.6, "beat": beat}}
+        e.events.fire("facets", 1.0)
+        return [(t, struck(e, "facets", t)[0]) for t in np.arange(1.02, 4.9, 0.02)]
+
+    beat_of = lambda t: math.floor((t - 0.37) * 2 + 1e-6)   # noqa: E731
+    on = run(True)
+    for (t0, a), (t1, b) in zip(on, on[1:]):
+        if beat_of(t0) == beat_of(t1):
+            assert a["facet_turn"] == pytest.approx(b["facet_turn"]) and b["facet_spread"] <= a["facet_spread"] + 1e-9
+        else:
+            step = (b["facet_turn"] - a["facet_turn"]) % math.tau
+            assert step == pytest.approx(math.pi / 6) and b["facet_spread"] > a["facet_spread"]
+    assert max(s["facet_spread"] for _, s in on) > 0.6        # springs out past its setting
+    off = run(False)
+    spreads = [s["facet_spread"] for _, s in off]
+    top = spreads.index(max(spreads))
+    assert spreads[:top + 1] == sorted(spreads[:top + 1]) and spreads[top:] == sorted(spreads[top:], reverse=True)
+    assert max(spreads) <= 0.6 + 1e-9
+    turns = [s["facet_turn"] for _, s in off]
+    assert all(0 < (b - a) % math.tau < 0.05 for a, b in zip(turns, turns[1:]))
+
+
+def test_the_diffraction_grating_goes_on_as_many_layers_as_asked():
+    for n in (1, 2, 5):
+        e = layered({"grating": {"rate": 1.0, "layers": n}}, lanes=4)
+        counts = {len(struck(e, "grating", i / 10)) for i in range(5, 200)} - {0}
+        assert counts == {min(n, 4)}, n
+
+
+def test_the_diffraction_grating_settings_reach_the_shader():
+    e = layered({}, lanes=1)
+    for style, want in (("lines", 0.0), ("cross", 1.0), ("star", 2.0), ("nonsense", 1.0)):
+        e.project.shard_fx = {"grating": {"style": style, "orders": 7, "level": 1.4, "strength": 0.5}}
+        e.events.fire("grating", 1.0)
+        s = struck(e, "grating", 1.5)[0]
+        assert s["grate_style"] == want and s["grate_orders"] == 3 and s["grate_level"] == 0.95   # kept in range
+        assert 0.0 < s["grate"] <= 0.5 and 0.0 <= s["grate_turn"] < math.tau
+
+
+def test_the_diffraction_grating_flares_on_the_beat():
+    # A beat every 0.5 s from 0.37 s. On the beat: the rainbows reach furthest right after each beat. Off it: they
+    # stretch out and back once. Either way the glasses tilt smoothly.
+    def run(beat):
+        e = layered({}, lanes=1)
+        e.project.shard_fx = {"grating": {"spread": 0.6, "beat": beat}}
+        e.events.fire("grating", 1.0)
+        return [(t, struck(e, "grating", t)[0]) for t in np.arange(1.02, 4.9, 0.02)]
+
+    beat_of = lambda t: math.floor((t - 0.37) * 2 + 1e-6)   # noqa: E731
+    on = run(True)
+    for (t0, a), (t1, b) in zip(on, on[1:]):
+        if beat_of(t0) == beat_of(t1):
+            assert b["grate_spread"] <= a["grate_spread"] + 1e-9
+        else:
+            assert b["grate_spread"] > a["grate_spread"]
+    assert max(s["grate_spread"] for _, s in on) > 0.6
+    off = [s["grate_spread"] for _, s in run(False)]
+    top = off.index(max(off))
+    assert off[:top + 1] == sorted(off[:top + 1]) and off[top:] == sorted(off[top:], reverse=True) and max(off) <= 0.6
+    turns = [s["grate_turn"] for _, s in on]
+    assert all(0 < (b - a) % math.tau < 0.02 for a, b in zip(turns, turns[1:]))
+
+
 def test_muted_layers_are_left_alone():
-    e = layered({"mirror": {"rate": 1.0, "layers": 3}, "lens": {"rate": 1.0}})
+    e = layered({"mirror": {"rate": 1.0, "layers": 3}, "lens": {"rate": 1.0}, "facets": {"rate": 1.0, "layers": 3},
+                 "grating": {"rate": 1.0, "layers": 3}})
     e.project.lanes[1].mute = True
     for i in range(5, 200):
-        assert 1 not in struck(e, "mirror", i / 10) and 1 not in struck(e, "lens", i / 10)
+        assert all(1 not in struck(e, name, i / 10) for name in ("mirror", "lens", "facets", "grating"))
 
 
 def test_the_mirror_moves_on_the_beat():
