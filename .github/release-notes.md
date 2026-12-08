@@ -10,7 +10,28 @@ Windows may warn that the app is from an unknown publisher, because it isn't cod
 
 `Shardloom.exe` also works from a terminal: `Shardloom.exe new`, `edit`, `render`, `pack` and the rest, the same as on Linux. See the README.
 
-## New in this version: Colour delay as a shard effect
+## New in this version: Kaleidoscope prism and Diffraction grating
+
+Two new **One layer** shard effects, on the desktop and on phones. You'll find them under **Mirror** in Shard effects.
+
+- **Kaleidoscope prism** splits a layer into many images, like a multi-image prism (fractal) filter on a camera:
+  - **Ring:** a ring of 3 to 8 faces round a middle face.
+  - **Row:** faces side by side.
+  - **Fractal:** images within images.
+  - **Spread** sets how far apart the images sit, and **rainbow** how far the glass splits each one into its colours.
+  - **On the beat:** the images spring apart and the glass turns half a face on every beat.
+- **Diffraction grating** makes the lights in a layer throw repeating rainbows, like diffraction (rave) glasses:
+  - **Lines:** one way.
+  - **Cross:** two ways, like most rave glasses.
+  - **Star:** three ways.
+  - **Rainbows** sets how many repeat on each side of a light, each further out and fainter. **Spread** sets how far they reach, and **lights from** how bright a spot must be to throw them.
+  - **On the beat:** the rainbows flare out on every beat.
+
+Both have the usual **how often**, **pulse**, **strength**, **only when** and **try**, and **layers** for how many layers each strike goes on.
+
+Existing projects look the same: both effects are off until you turn them up, and every other effect strikes exactly as before.
+
+## Colour delay as a shard effect (0.15)
 
 On the desktop and on phones.
 
