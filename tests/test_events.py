@@ -144,17 +144,20 @@ def layered(shard_fx, lanes=3, seed=3):
 
 def struck(e, name, t):
     """The layers a One layer effect is on at t, and their shader settings."""
-    key = {"lens": "lens", "mirror": "fold", "facets": "facet", "grating": "grate"}[name]
+    key = {"lens": "lens", "mirror": "fold", "facets": "facet", "grating": "grate"}.get(name, name)
     return {li: lane.strike for li, lane in enumerate(e.state(t).lanes) if key in lane.strike}
 
 
 def test_layer_effects_are_not_drawn_on_the_whole_picture():
-    assert set(events.LAYER) == {"lens", "mirror", "prism", "facets", "grating"}
+    assert set(events.LAYER) == {"lens", "mirror", "prism", "facets", "grating", "blast", "love", "vortex"}
     assert events.PICTURE == events.NAMES[:16] + ["flip", "erase"]   # the whole-picture shader's indices are unchanged
-    assert all(events.EVENTS[n].group == "One layer" for n in events.LAYER if n != "prism")
+    assert all(events.EVENTS[n].group == ("Light filters" if n in events.LIGHT_FILTERS else "One layer")
+               for n in events.LAYER if n != "prism")
+    assert events.GROUPS.index("Light filters") == events.GROUPS.index("One layer") + 1
     # The Colour delay effect has its own section, after the visuals; the kaleidoscope prism and the diffraction
     # grating come last (keeping the others' draws).
-    assert events.GROUPS[-2:] == ["Visuals", "Colour delay"] and events.NAMES[-3:] == ["prism", "facets", "grating"]
+    assert events.GROUPS[-2:] == ["Visuals", "Colour delay"]
+    assert events.NAMES[-6:] == ["prism", "facets", "grating", "blast", "love", "vortex"]
 
 
 def test_the_lens_lands_on_one_overlay_layer_in_a_new_colour_each_time():
@@ -281,12 +284,65 @@ def test_the_diffraction_grating_flares_on_the_beat():
     assert all(0 < (b - a) % math.tau < 0.02 for a, b in zip(turns, turns[1:]))
 
 
+@pytest.mark.parametrize("name", ["blast", "love", "vortex"])
+def test_the_light_filters_go_on_as_many_layers_as_asked(name):
+    for n in (1, 2, 5):
+        e = layered({name: {"rate": 1.0, "layers": n}}, lanes=4)
+        counts = {len(struck(e, name, i / 10)) for i in range(5, 200)} - {0}
+        assert counts == {min(n, 4)}, n
+
+
+def test_the_light_filter_settings_reach_the_shader():
+    e = layered({}, lanes=1)
+    e.project.shard_fx = {"blast": {"rays": 9, "level": 2.0, "glow": -1, "strength": 0.5},
+                          "love": {"size": 0.4, "level": 0.3, "glow": 0.6},
+                          "vortex": {"arms": 0, "size": 3.0, "glow": 0.2}}
+    for name in ("blast", "love", "vortex"):
+        e.events.fire(name, 1.0)
+    on = e.state(1.5).lanes[0].strike
+    assert on["blast_rays"] == 4 and on["blast_level"] == 0.95 and on["blast_glow"] == 0.0     # kept in range
+    assert 0.0 < on["blast"] <= 0.5 and 0.0 <= on["blast_turn"] < math.tau
+    assert on["love_level"] == 0.3 and on["love_glow"] == 0.6 and 0.0 < on["love_size"] <= 0.4 * 1.25
+    assert on["vortex_arms"] == 1 and on["vortex_size"] <= 1.3 and 0.0 <= on["vortex_turn"] < math.tau
+
+
+@pytest.mark.parametrize("name, key", [("blast", "blast_reach"), ("love", "love_size"), ("vortex", "vortex_size")])
+def test_the_light_filters_swell_on_the_beat(name, key):
+    # A beat every 0.5 s from 0.37 s. On the beat: biggest right after each beat. Off it: they grow and shrink once.
+    def run(beat):
+        e = layered({}, lanes=1)
+        e.project.shard_fx = {name: {"size": 0.6, "beat": beat}}
+        e.events.fire(name, 1.0)
+        return [(t, struck(e, name, t)[0][key]) for t in np.arange(1.02, 4.9, 0.02)]
+
+    beat_of = lambda t: math.floor((t - 0.37) * 2 + 1e-6)   # noqa: E731
+    on = run(True)
+    for (t0, a), (t1, b) in zip(on, on[1:]):
+        assert (b <= a + 1e-9) if beat_of(t0) == beat_of(t1) else (b > a)
+    assert max(v for _, v in on) > 0.6
+    off = [v for _, v in run(False)]
+    top = off.index(max(off))
+    assert off[:top + 1] == sorted(off[:top + 1]) and off[top:] == sorted(off[top:], reverse=True) and max(off) <= 0.6
+
+
+def test_vortexes_turn_one_way_or_the_other():
+    ways = set()
+    for seed in range(12):
+        e = layered({"vortex": {"rate": 1.0}}, seed=seed)
+        turns = [s["vortex_turn"] for t in np.arange(0.5, 12, 0.02) for s in struck(e, "vortex", t).values()][:20]
+        if len(turns) > 2:
+            step = (turns[1] - turns[0] + math.pi) % math.tau - math.pi
+            ways.add(step > 0)
+    assert ways == {True, False}
+
+
 def test_muted_layers_are_left_alone():
     e = layered({"mirror": {"rate": 1.0, "layers": 3}, "lens": {"rate": 1.0}, "facets": {"rate": 1.0, "layers": 3},
-                 "grating": {"rate": 1.0, "layers": 3}})
+                 "grating": {"rate": 1.0, "layers": 3}, "blast": {"rate": 1.0, "layers": 3},
+                 "love": {"rate": 1.0, "layers": 3}, "vortex": {"rate": 1.0, "layers": 3}})
     e.project.lanes[1].mute = True
     for i in range(5, 200):
-        assert all(1 not in struck(e, name, i / 10) for name in ("mirror", "lens", "facets", "grating"))
+        assert all(1 not in struck(e, name, i / 10) for name in ("mirror", "lens", "facets", "grating", "blast", "love", "vortex"))
 
 
 def test_the_mirror_moves_on_the_beat():

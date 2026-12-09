@@ -1600,6 +1600,10 @@ class Editor:
                 self.mirror_options(events.setting(p, "mirror"))
                 self.facet_options(events.setting(p, "facets"))
                 self.grating_options(events.setting(p, "grating"))
+            if group == "Light filters":
+                for name in events.LIGHT_FILTERS:
+                    self.light_filter_options(name, events.setting(p, name))
+                imgui.text_disabled("On the beat: they swell on every beat. Off: they grow and shrink once a strike.")
             if group == "Visuals":
                 self.visual_options(events.setting(p, "visuals"))
             if group == "Colour delay":
@@ -1907,6 +1911,58 @@ class Editor:
         imgui.pop_id()
         if changed:
             self.save_shard_fx("grating", s)
+
+    LIGHT_FILTER_SLIDERS = {
+        "blast": [("rays", "beams", 1, 4, "How many lines the beams run along through each light."),
+                  ("size", "reach", 0, 1, "How far the beams reach.")],
+        "love": [("size", "heart size", 0, 1, "How big the hearts are.")],
+        "vortex": [("arms", "arms", 1, 4, "How many spirals wind out from each light."),
+                   ("size", "size", 0, 1, "How far the spirals reach.")],
+    }
+
+    def light_filter_options(self, name: str, s: dict) -> None:
+        """A Light filter's own settings (Blast, Love, Vortex), under the Light filters."""
+        imgui.push_id(f"{name}_options")
+        imgui.spacing()
+        imgui.text_disabled(events.EVENTS[name].label)
+        imgui.indent()
+        width = imgui.get_content_region_avail().x * 0.6
+        changed = False
+        for key, label, lo, hi, tip in self.LIGHT_FILTER_SLIDERS[name]:
+            imgui.set_next_item_width(width)
+            if hi > 1:
+                ch, v = imgui.slider_int(label, int(s[key]), lo, hi)
+            else:
+                ch, v = imgui.slider_float(label, float(s[key]), float(lo), float(hi), "%.2f")
+            if ch:
+                s[key], changed = v, True
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(tip)
+        imgui.set_next_item_width(width)
+        ch, s["level"] = imgui.slider_float("lights from", float(s["level"]), 0.0, 0.95, "%.2f")
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How bright a part of the picture must be to set it off:\n"
+                              "high for only the lights, low for more of it.")
+        imgui.set_next_item_width(width)
+        ch, s["glow"] = imgui.slider_float("glow", float(s["glow"]), 0.0, 1.0,
+                                           "off" if float(s["glow"]) <= 0 else "%.2f")
+        changed |= ch
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("The soft glow round the lights, as the filter's diffusing film gives.")
+        n = max(1, len(self.project.lanes))
+        imgui.set_next_item_width(width)
+        ch, layers = imgui.slider_int("layers", min(int(s["layers"]), n), 1, n)
+        if ch:
+            s["layers"], changed = layers, True
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("How many layers each strike goes on.")
+        ch, s["beat"] = imgui.checkbox("on the beat", bool(s["beat"]))
+        changed |= ch
+        imgui.unindent()
+        imgui.pop_id()
+        if changed:
+            self.save_shard_fx(name, s)
 
     def flip_options(self, s: dict) -> None:
         """Colour flip's own setting, under the Colour effects."""

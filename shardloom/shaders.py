@@ -50,6 +50,24 @@ uniform float grate_orders;  // rainbows on each side of a light, 1..3
 uniform float grate_spread;  // how far apart the rainbows sit, 0..1 and a little over on the beat
 uniform float grate_level;   // how bright a part must be to throw rainbows, 0..1
 uniform float grate_turn;    // radians
+// The light-reactive filters (Light filters), each 0 when off; level: how bright a part must be to set them off;
+// glow: the soft glow round the lights.
+uniform float blast;         // Blast: rainbow beams from the lights, 0..1
+uniform float blast_rays;    // how many lines the beams run along, 1..4
+uniform float blast_reach;   // how far they reach, 0..1 and a little over on the beat
+uniform float blast_level;
+uniform float blast_glow;
+uniform float blast_turn;    // radians
+uniform float love;          // Love: heart-shaped bokeh round the lights, 0..1
+uniform float love_size;     // 0..1 and a little over on the beat
+uniform float love_level;
+uniform float love_glow;
+uniform float vortex;        // Vortex: rainbow spirals round the lights, 0..1
+uniform float vortex_arms;   // 1..4
+uniform float vortex_size;   // 0..1 and a little over on the beat
+uniform float vortex_level;
+uniform float vortex_glow;
+uniform float vortex_turn;   // radians
 in vec2 uv;
 out vec4 color;
 
@@ -170,11 +188,17 @@ vec3 rainbow(float t) {
 }
 
 // How much light a diffraction grating spreads from point p: only the parts brighter than grate_level.
-float grating_light(vec2 p) {
+// How much light p gives off for the light-reactive filters: only the parts brighter than level.
+float light_above(vec2 p, float level) {
     vec3 c = fetch(p);
     float l = max(c.r, max(c.g, c.b));
-    return pow(max(l - grate_level, 0.0) / max(1.0 - grate_level, 0.05), 2.0);
+    return pow(max(l - level, 0.0) / max(1.0 - level, 0.05), 2.0);
 }
+
+// Each pixel starts its samples at its own point, so what they draw comes out smooth rather than as separate dots.
+float pixel_shift(vec2 p) { return fract(dot(floor(p * res), vec2(0.7548777, 0.5698403))); }
+
+float grating_light(vec2 p) { return light_above(p, grate_level); }
 
 // The rainbows a diffraction grating throws onto p from the lights around it: along each way the grooves run, on both
 // sides of every light, one rainbow per order, each further out and fainter, red bent furthest and violet least.
@@ -183,7 +207,7 @@ vec3 diffracted(vec2 p, float aspect) {
     float apart = 3.14159265 / float(ways);
     vec3 sum = vec3(0.0);
     // Each pixel starts the colours at its own point, so the rainbows come out smooth rather than as separate dots.
-    float shift = fract(dot(floor(p * res), vec2(0.7548777, 0.5698403)));
+    float shift = pixel_shift(p);
     for (int w = 0; w < 3; w++) {
         if (w >= ways) break;
         float a = grate_turn + float(w) * apart;
@@ -198,6 +222,87 @@ vec3 diffracted(vec2 p, float aspect) {
         }
     }
     return sum * 0.4 / sqrt(float(ways));
+}
+
+// A soft glow round the lights within radius, as the filters' diffusing film gives.
+float haze(vec2 p, float aspect, float level, float radius) {
+    float sum = 0.0;
+    for (int i = 0; i < 12; i++) {
+        float a = float(i) * 2.3999632;
+        float r = radius * sqrt((float(i) + 0.5) / 12.0);
+        sum += light_above(p + vec2(cos(a), sin(a)) * r / vec2(aspect, 1.0), level);
+    }
+    return sum / 12.0;
+}
+
+// Blast: rainbow beams shoot out both ways from each light, along blast_rays lines, the colours running along them.
+vec3 blasted(vec2 p, float aspect) {
+    float shift = pixel_shift(p);
+    float reach = 0.08 + 0.5 * blast_reach;
+    int rays = int(blast_rays + 0.5);
+    vec3 sum = vec3(0.0);
+    for (int w = 0; w < 4; w++) {
+        if (w >= rays) break;
+        float a = blast_turn + float(w) * 3.14159265 / float(rays);
+        vec2 dir = vec2(cos(a), sin(a)) / vec2(aspect, 1.0);
+        for (int i = 0; i < 16; i++) {
+            float t = (float(i) + shift) / 16.0;
+            vec3 col = mix(vec3(1.0), rainbow(fract(t * 2.0 + float(w) * 0.37)), smoothstep(0.0, 0.08, t));
+            float d = reach * t;
+            sum += col * (1.0 - t) * (light_above(p - dir * d, blast_level) + light_above(p + dir * d, blast_level));
+        }
+    }
+    vec3 c = sum * 0.7 / sqrt(float(max(rays, 1)));
+    if (blast_glow > 0.0) c += blast_glow * haze(p, aspect, blast_level, reach * 0.25) * vec3(1.0, 0.95, 0.9);
+    return c;
+}
+
+// A point on a heart's outline, t 0..1 round it; about 1 across, point down.
+vec2 heart(float t) {
+    float a = t * 6.2831853;
+    float s = sin(a);
+    return vec2(16.0 * s * s * s, 13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a)) / 32.0;
+}
+
+// Love: each light becomes a heart, its edge split into rainbow colours and its inside fainter.
+vec3 hearts(vec2 p, float aspect) {
+    float shift = pixel_shift(p);
+    float size = 0.05 + 0.2 * love_size;
+    vec2 k = vec2(aspect, 1.0);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 24; i++) {
+        float t = (float(i) + shift) / 24.0;
+        vec2 o = heart(t) * size;
+        // The outline is drawn faster in some places than others: weigh each point by how much of it it stands for.
+        float w = length(heart(t + 0.01) - heart(t - 0.01)) / 0.0639;
+        sum += w * rainbow(0.1) * light_above(p - o * 0.86 / k, love_level);
+        sum += w * rainbow(0.5) * light_above(p - o * 0.96 / k, love_level);
+        sum += w * rainbow(0.9) * light_above(p - o * 1.06 / k, love_level);
+        sum += vec3(0.2) * light_above(p - o * (0.2 + 0.65 * fract(shift * 7.0 + t * 3.0)) / k, love_level);
+    }
+    vec3 c = sum * 0.3;
+    if (love_glow > 0.0) c += love_glow * haze(p, aspect, love_level, size * 0.4) * vec3(1.0, 0.9, 0.95);
+    return c;
+}
+
+// Vortex: rainbow spirals wind out from each light, vortex_arms of them, red at the outside.
+vec3 swirled(vec2 p, float aspect) {
+    float shift = pixel_shift(p);
+    float size = 0.06 + 0.24 * vortex_size;
+    int arms = int(vortex_arms + 0.5);
+    vec3 sum = vec3(0.0);
+    for (int w = 0; w < 4; w++) {
+        if (w >= arms) break;
+        for (int i = 0; i < 16; i++) {
+            float t = (float(i) + shift) / 16.0;
+            float a = vortex_turn + float(w) * 6.2831853 / float(arms) + t * 5.0;
+            vec2 o = vec2(cos(a), sin(a)) * size * (0.15 + 0.85 * t);
+            sum += rainbow(t) * (1.0 - 0.6 * t) * light_above(p - o / vec2(aspect, 1.0), vortex_level);
+        }
+    }
+    vec3 c = sum * 0.6 / sqrt(float(max(arms, 1)));
+    if (vortex_glow > 0.0) c += vortex_glow * haze(p, aspect, vortex_level, size * 0.35) * vec3(0.9, 0.95, 1.0);
+    return c;
 }
 
 void main() {
@@ -254,6 +359,9 @@ void main() {
     }
     if (facet > 0.0) c = mix(c, through_prism(p, aspect), facet);
     if (grate > 0.0) c += grate * diffracted(p, aspect);
+    if (blast > 0.0) c += blast * blasted(p, aspect);
+    if (love > 0.0) c += love * hearts(p, aspect);
+    if (vortex > 0.0) c += vortex * swirled(p, aspect);
 
     if (hue > 0.0) c = hue_rotate(c, hue * 6.2831853);
     float lum = dot(c, vec3(0.299, 0.587, 0.114));

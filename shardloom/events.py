@@ -20,6 +20,9 @@ turns over one or more of the red, green and blue channels, a new mix each time 
 The One layer effects (lens, mirror, facets, grating) strike the same way but land on one or more of the layers instead of
 the whole picture: layer_strikes() says which layers and how, and shaders.EFFECTS draws them on each layer.
 
+The Light filters (blast, love, vortex) are One layer effects too, light-reactive like the diffraction grating: only
+the parts of a layer brighter than their "level" set them off. light_filter() works out their shader settings.
+
 The Visuals effect (MilkDrop-style visuals) strikes the same way too, and is drawn into the layer stack:
 see visuals.py.
 
@@ -105,12 +108,21 @@ EVENTS = {
     "grating": Event("Diffraction grating", "One layer", "Rainbows spread out from the lights, as through diffraction "
                      "(rave) glasses: repeating rainbows one way, crossed, or in a star", 4.0, "flat", layer=True,
                      options={"style": "cross", "orders": 2, "spread": 0.5, "level": 0.8, "layers": 1, "beat": True}),
+    # After grating for the same reason.
+    "blast": Event("Blast", "Light filters", "Rainbow beams and flares shoot out from the lights", 4.0, "flat",
+                   layer=True, options={"rays": 2, "size": 0.5, "level": 0.85, "glow": 0.4, "layers": 1, "beat": True}),
+    "love": Event("Love", "Light filters", "Each light becomes a glowing heart with rainbow edges", 4.0, "flat",
+                  layer=True, options={"size": 0.5, "level": 0.85, "glow": 0.3, "layers": 1, "beat": True}),
+    "vortex": Event("Vortex", "Light filters", "Rainbow spirals wind out from the lights and turn", 4.0, "flat",
+                    layer=True, options={"arms": 2, "size": 0.5, "level": 0.85, "glow": 0.4, "layers": 1, "beat": True}),
 }
 NAMES = list(EVENTS)
 # The whole-picture ones, in shaders.EVENTS order.
 PICTURE = [n for n in NAMES if not EVENTS[n].layer and not EVENTS[n].stack]
 LAYER = [n for n in NAMES if EVENTS[n].layer]          # the ones that land on layers (One layer, Colour delay)
-GROUPS = ["Digital glitch", "Analog", "Film", "Pyrotechnics", "Colour", "One layer", "Visuals", "Colour delay"]
+GROUPS = ["Digital glitch", "Analog", "Film", "Pyrotechnics", "Colour", "One layer", "Light filters", "Visuals",
+          "Colour delay"]
+LIGHT_FILTERS = ["blast", "love", "vortex"]
 
 MIRROR_STYLES = ["mirror", "quad", "kaleido"]           # shaders.EFFECTS fold_style 0, 1, 2
 MIRROR_ZOOMS = ["middle", "edges", "none"]
@@ -265,6 +277,35 @@ def layer_strikes(project, hits: dict, beats: float) -> dict[int, dict[str, floa
                                            "grate_orders": float(min(3, max(1, int(round(float(s["orders"])))))),
                                            "grate_spread": spread, "grate_turn": turn % math.tau,
                                            "grate_level": min(0.95, max(0.0, float(s["level"])))})
+    for name in LIGHT_FILTERS:
+        hit = hits.get(name)
+        if hit:
+            s = setting(project, name)
+            for li in pick_layers(project, name, hit[2], int(s["layers"])):
+                out.setdefault(li, {}).update(light_filter(name, s, hit, beats))
+    return out
+
+
+def light_filter(name: str, s: dict, hit: tuple, beats: float) -> dict[str, float]:
+    """The shader settings of a Light filter (blast, love, vortex) with settings s, for a strike hit (amount, age,
+    seed) at song position beats. On the beat they swell on every beat; off it they grow and shrink once."""
+    amount, age, sd = hit
+    if s["beat"]:
+        swell = 1.0 + {"love": 0.25, "blast": 0.5, "vortex": 0.3}[name] * (1.0 - (beats - math.floor(beats))) ** 2
+    else:
+        swell = 0.7 + 0.3 * math.sin(math.pi * min(1.0, max(0.0, age)))
+    size = min(1.0, max(0.0, float(s["size"]))) * swell
+    out = {name: amount, f"{name}_level": min(0.95, max(0.0, float(s["level"]))),
+           f"{name}_glow": min(1.0, max(0.0, float(s["glow"])))}
+    if name == "blast":
+        out.update(blast_rays=float(min(4, max(1, int(round(float(s["rays"])))))), blast_reach=size,
+                   blast_turn=(sd * math.tau + age * 0.2) % math.tau)
+    elif name == "love":
+        out.update(love_size=size)
+    else:
+        spin = 1.0 if sd < 0.5 else -1.0                         # some turn one way, some the other
+        out.update(vortex_arms=float(min(4, max(1, int(round(float(s["arms"])))))), vortex_size=size,
+                   vortex_turn=(sd * math.tau + spin * age * 2.5) % math.tau)
     return out
 
 
