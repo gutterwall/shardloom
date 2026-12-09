@@ -1068,6 +1068,32 @@ function GratingOptions({ s, save }) {
       strike.</p>`;
 }
 
+// The Light filters' own settings (Blast, Love, Vortex), under their sliders.
+const LIGHT_FILTER_SLIDERS = {
+  blast: [["rays", "beams", 1, 4, "How many lines the beams run along through each light."],
+    ["size", "reach", 0, 1, "How far the beams reach."]],
+  love: [["size", "heart size", 0, 1, "How big the hearts are."]],
+  vortex: [["arms", "arms", 1, 4, "How many spirals wind out from each light."],
+    ["size", "size", 0, 1, "How far the spirals reach."]],
+};
+function LightFilterOptions({ name, s, save }) {
+  const set = (k, v) => { s[k] = v; save(); };
+  const n = Math.max(1, S.project.lanes.length);
+  const r3 = v => Math.round(v * 1000) / 1000;
+  return html`
+    ${LIGHT_FILTER_SLIDERS[name].map(([k, label, min, max, title]) => (max > 1
+      ? html`<${Slider} label=${label} value=${s[k]} min=${min} max=${max} step=${1} fmt=${v => v}
+          on=${v => set(k, v)} title=${title} />`
+      : html`<${Slider} label=${label} value=${s[k]} on=${v => set(k, r3(v))} title=${title} />`))}
+    <${Slider} label="lights from" value=${s.level} max=${0.95} on=${v => set("level", r3(v))}
+      title="How bright a part of the picture must be to set it off: high for only the lights, low for more of it." />
+    <${Slider} label="glow" value=${s.glow} fmt=${v => (v <= 0 ? "off" : v.toFixed(2))} on=${v => set("glow", r3(v))}
+      title="The soft glow round the lights, as the filter's diffusing film gives." />
+    <${Slider} label="layers" value=${Math.min(s.layers, n)} min=${1} max=${n} step=${1} fmt=${v => v}
+      on=${v => set("layers", v)} title="How many layers each strike goes on." />
+    <${Check} label="On the beat" value=${!!s.beat} on=${v => set("beat", v)} />`;
+}
+
 // The visuals' own settings: which presets and ways of mixing in a strike may pick. At least one of each stays on.
 function VisualOptions({ s, save }) {
   const group = (key, every, title) => {
@@ -1156,6 +1182,8 @@ function EffectsPanel() {
           ${name === "mirror" && html`<${MirrorOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "facets" && html`<${FacetOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "grating" && html`<${GratingOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
+          ${eventlib.LIGHT_FILTERS.includes(name) && html`<${LightFilterOptions} name=${name} s=${s}
+            save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "visuals" && html`<${VisualOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
           ${name === "prism" && html`<${PrismOptions} s=${s} save=${() => { p.shard_fx[name] = s; changed(); }} />`}
         </div>`;

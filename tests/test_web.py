@@ -482,6 +482,65 @@ def test_diffraction_grating_draws_the_same_picture(page):
     ctx.release()
 
 
+@pytest.mark.parametrize("strike", [
+    {"blast": 1.0, "blast_rays": 3.0, "blast_reach": 0.6, "blast_level": 0.7, "blast_glow": 0.5, "blast_turn": 0.4},
+    {"love": 1.0, "love_size": 0.7, "love_level": 0.7, "love_glow": 0.4},
+    {"vortex": 1.0, "vortex_arms": 3.0, "vortex_size": 0.7, "vortex_level": 0.7, "vortex_glow": 0.3, "vortex_turn": 2.0},
+], ids=["blast", "love", "vortex"])
+def test_light_filters_draw_the_same_picture(page, strike):
+    """Blast, Love and Vortex on the phone look as they do on the desktop, and only the lights set them off."""
+    from shardloom import fx as fxlib
+    from shardloom.renderer import Renderer, headless_context
+    from shardloom.sequencer import FrameState, LaneState, Voice
+
+    try:
+        ctx = headless_context()
+    except Exception as e:
+        pytest.skip(f"no headless OpenGL: {e}")
+
+    class Frames:
+        width, height = 64, 36
+
+        def frame(self, shard, index):
+            img = np.full((36, 64, 3), 10, np.uint8)
+            img[16:20, 30:34] = 255                    # a light
+            img[4:8, 6:10] = (255, 200, 120)           # a warm one
+            img[26:32, 46:62] = 150                    # grey: too dark to set them off
+            return img
+
+    pictures = []
+    for s in ({}, strike):
+        r = Renderer(ctx, 64, 36, Frames())
+        st = FrameState(1.0, 0, 0, [LaneState(Voice(0, 0, 0, 0.0, 99.0, 1.0, False, 0, {}), 0, {}, 1.0, "normal",
+                                              s, None)],
+                        {}, fxlib.PALETTES[0], {"beat_phase": 0.2}, {}, None, None)
+        r.render(st)
+        pictures.append(r.read().astype(int))
+    plain, want = pictures
+    got = js(page, """
+        const c = document.createElement("canvas");
+        const frames = {get: () => { const k = document.createElement("canvas"); k.width = 64; k.height = 36;
+            const g = k.getContext("2d"); g.fillStyle = "rgb(10,10,10)"; g.fillRect(0, 0, 64, 36);
+            g.fillStyle = "#fff"; g.fillRect(30, 16, 4, 4); g.fillStyle = "rgb(255,200,120)"; g.fillRect(6, 4, 4, 4);
+            g.fillStyle = "rgb(150,150,150)"; g.fillRect(46, 26, 16, 6); return k; }};
+        const r = new m.renderer.Renderer(c, 64, 36, frames);
+        const state = {t: 1, step: 0, pattern: 0, palette: m.fx.PALETTES[0], music: {beat_phase: 0.2},
+            lanes: [{voice: {shard: 0, step: 0}, frame: 0, fx: {}, opacity: 1, blend: "normal", strike: arg}],
+            master: {}, events: {}, visual: null, prism: null};
+        r.render(state);
+        const gl = r.gl, px = new Uint8Array(64 * 36 * 4);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, r.out[r._out].fbo);
+        gl.readPixels(0, 0, 64, 36, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return {error: gl.getError(), px: Array.from(px)};""", strike)
+    ctx.release()
+    assert got["error"] == 0
+    web = np.flipud(np.array(got["px"], np.int64).reshape(36, 64, 4)[..., :3])
+    assert np.abs(want - plain).mean() > 2                                  # the lights throw something
+    lit = np.abs(want - plain).sum(axis=2) > 30
+    assert len({tuple(np.sign(x - x.mean())) for x in want[lit]}) >= 3     # in more than one colour
+    assert np.abs(web - want).mean() < 3, np.abs(web - want).mean()
+
+
 def test_lens_and_mirror_match(page, analysed):
     p = starter_project("", "pool", 4, seed=7)
     p.lanes[2].mute = True
@@ -489,12 +548,17 @@ def test_lens_and_mirror_match(page, analysed):
                   "mirror": {"rate": 0.8, "style": "quad", "zoom": "edges", "depth": 0.7, "layers": 2, "beat": True,
                              "leaves": 0.6},
                   "facets": {"rate": 0.8, "style": "row", "faces": 5, "spread": 0.3, "fringe": 0.7, "layers": 2},
-                  "grating": {"rate": 0.8, "style": "star", "orders": 3, "spread": 0.7, "level": 0.6, "layers": 2}}
+                  "grating": {"rate": 0.8, "style": "star", "orders": 3, "spread": 0.7, "level": 0.6, "layers": 2},
+                  "blast": {"rate": 0.7, "rays": 3, "size": 0.8, "glow": 0.2, "layers": 2},
+                  "love": {"rate": 0.7, "size": 0.3, "level": 0.5, "layers": 3},
+                  "vortex": {"rate": 0.7, "arms": 4, "size": 0.6, "glow": 0.0, "layers": 1}}
     times = [i * 0.04 for i in range(280)]
     compare_engine(page, analysed, p, times)
     p.shard_fx["mirror"].update({"style": "kaleido", "segments": 7, "zoom": "middle", "beat": False, "layers": 9})
     p.shard_fx["facets"].update({"style": "fractal", "faces": 4, "beat": False, "layers": 9})
     p.shard_fx["grating"].update({"style": "lines", "orders": 1, "beat": False, "layers": 9})
+    for name in ("blast", "love", "vortex"):
+        p.shard_fx[name].update({"beat": False, "layers": 9})
     compare_engine(page, analysed, p, times)
     assert any(l.strike for t in times for l in Engine(p, shards(), analysed[0]).state(t).lanes)
 
@@ -599,7 +663,10 @@ def test_shaders_compile_and_draw(page):
                               fold_segments: 6, fold_zoom: -0.4, fold_turn: 1.1, fold_leaves: 0.5,
                               fold_seed: 0.3, facet: 0.6, facet_style: 2, facet_count: 5, facet_spread: 0.7,
                               facet_turn: 0.4, facet_fringe: 0.5, grate: 0.7, grate_style: 2, grate_orders: 3,
-                              grate_spread: 0.6, grate_level: 0.5, grate_turn: 0.2}}],
+                              grate_spread: 0.6, grate_level: 0.5, grate_turn: 0.2, blast: 0.6, blast_rays: 3,
+                              blast_reach: 0.7, blast_level: 0.5, blast_glow: 0.4, blast_turn: 0.3, love: 0.6,
+                              love_size: 0.5, love_level: 0.5, love_glow: 0.3, vortex: 0.6, vortex_arms: 2,
+                              vortex_size: 0.5, vortex_level: 0.5, vortex_glow: 0.4, vortex_turn: 1.2}}],
             master: {...fx, trails: 0.4, flash: 0.1}, events: all};
         r.render(state);
         const gl = r.gl, px = new Uint8Array(4);
