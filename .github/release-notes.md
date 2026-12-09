@@ -10,7 +10,21 @@ Windows may warn that the app is from an unknown publisher, because it isn't cod
 
 `Shardloom.exe` also works from a terminal: `Shardloom.exe new`, `edit`, `render`, `pack` and the rest, the same as on Linux. See the README.
 
-## New in this version: Kaleidoscope prism and Diffraction grating
+## New in this version: Light filters
+
+A new **Light filters** group of shard effects, on the desktop and on phones, after **One layer** in Shard effects. Like aura filters on a camera, they work from the bright lights in a layer:
+
+- **Blast:** rainbow beams and flares shoot out from each light. **Beams** sets how many lines they run along (1 to 4), and **reach** how far they go.
+- **Love:** each light becomes a glowing heart with rainbow edges. **Heart size** sets how big.
+- **Vortex:** rainbow spirals wind out from each light and turn, some one way and some the other. **Arms** sets how many (1 to 4), and **size** how far they reach.
+
+All three have **lights from**, for how bright a spot must be to set them off, **glow** for the soft glow round the lights, and **layers** for how many layers each strike goes on. **On the beat**, they swell on every beat (Love's hearts beat like a heart). Off, they grow and fade once through the strike.
+
+They look best on small lights: lamps, highlights, stage lights. Raise **lights from** if large bright areas turn into blobs.
+
+Existing projects look the same: the new effects are off until you turn them up, and every other effect strikes exactly as before.
+
+## Kaleidoscope prism and Diffraction grating (0.16)
 
 Two new **One layer** shard effects, on the desktop and on phones. You'll find them under **Mirror** in Shard effects.
 

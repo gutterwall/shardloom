@@ -20,7 +20,7 @@ import { POSITIONS, FONTS } from "./titles.js";
 import { TrimEditor } from "./trim.js";
 import { Lane, Title, Modulation, Source, CHOICES, fromDict, normalise, starterProject, newSourceId, kindOf, sourceSpans } from "./project.js";
 
-export const VERSION = "0.16.0";
+export const VERSION = "0.17.0";
 
 // ---- app state -------------------------------------------------------------------
 
