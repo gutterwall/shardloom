@@ -10,7 +10,11 @@ Windows may warn that the app is from an unknown publisher, because it isn't cod
 
 `Shardloom.exe` also works from a terminal: `Shardloom.exe new`, `edit`, `render`, `pack` and the rest, the same as on Linux. See the README.
 
-## New in this version: Light filters
+## Fixed in this version
+
+Rendering from a new project works again. A new project had no **renders** folder yet, so **Render as...** opened in a folder that wasn't there and the render failed. Shardloom now makes the folder whenever it needs it, for new projects and old ones.
+
+## Light filters (0.17)
 
 A new **Light filters** group of shard effects, on the desktop and on phones, after **One layer** in Shard effects. Like aura filters on a camera, they work from the bright lights in a layer:
 
