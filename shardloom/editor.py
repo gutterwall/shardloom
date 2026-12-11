@@ -239,6 +239,7 @@ class Editor:
         f = formats.BY_KEY[p.output["format"]]
         p.width, p.height, p.fps = f.width, f.height, 30.0
         library.save_project(p, folder)
+        library.renders_folder(folder)
         self.open_project(folder)
 
     def open_project(self, folder: str | os.PathLike) -> None:
@@ -563,7 +564,9 @@ class Editor:
             self.dialog = pfd.open_file("Background picture for the title", home, PHOTOS)
         elif kind == "render_as":
             f = self.format_name()
-            self.dialog = pfd.save_file("Render the video", str(self.dir / library.RENDERS / f"{safe_name(self.dir.name)}-{f}.mp4"),
+            # The dialog starts in the renders folder, which a new project doesn't have yet.
+            start = library.renders_folder(self.dir) or self.dir
+            self.dialog = pfd.save_file("Render the video", str(start / f"{safe_name(self.dir.name)}-{f}.mp4"),
                                         ["MP4 video", "*.mp4"])
         else:
             self.dialog = None
@@ -1556,8 +1559,11 @@ class Editor:
         for f in files[:12]:
             imgui.bullet_text(f"{f.name}  ({f.stat().st_size / 1e6:.0f} MB)")
         if imgui.button("Show the renders folder"):
-            out_dir.mkdir(parents=True, exist_ok=True)
-            reveal(out_dir)
+            folder = library.renders_folder(self.dir)
+            if folder:
+                reveal(folder)
+            else:
+                self.say(f"Can't make the renders folder in {self.dir}", 8.0)
 
     # ---- shard effects -------------------------------------------------------
 

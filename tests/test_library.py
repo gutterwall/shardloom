@@ -226,3 +226,13 @@ def test_a_photo_thumbnail_is_decoded_small(tmp_path):
     assert 320 <= min(small.size) and max(small.size) <= 1000   # decoded at 1/8 (500 x 375), not whole
     thumb = library.thumbnail(tmp_path, Source(str(path), "photo"))
     assert thumb.shape == (120, 160, 3) and thumb[60, 80, 0] > 150
+
+
+def test_renders_folder_is_made_when_missing(tmp_path):
+    from shardloom import library as lib
+
+    folder = lib.renders_folder(tmp_path / "proj")
+    assert folder == tmp_path / "proj" / lib.RENDERS and folder.is_dir()
+    assert lib.renders_folder(tmp_path / "proj") == folder      # already there: fine
+    (tmp_path / "file").write_text("x")
+    assert lib.renders_folder(tmp_path / "file") is None        # can't be made

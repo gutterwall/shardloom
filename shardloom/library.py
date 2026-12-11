@@ -47,6 +47,16 @@ def projects_folder() -> Path:
     return folder
 
 
+def renders_folder(directory: str | os.PathLike) -> Path | None:
+    """The project's renders folder, made if it is missing; None if it can't be made."""
+    folder = Path(directory) / RENDERS
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return folder
+
+
 def kind_of(path: str | os.PathLike) -> str | None:
     ext = Path(path).suffix.lower()
     return "video" if ext in VIDEO_EXT else "photo" if ext in PHOTO_EXT else "music" if ext in MUSIC_EXT else None

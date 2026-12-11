@@ -182,3 +182,13 @@ def test_export_with_titles_and_cards(tmp_path, ctx, videos, song):
         last = d.segment(3.3, 0.05)[0].astype(int)
     assert first[5, 5, 1] > 200 and first[5, 5, 0] < 60     # the green card
     assert last[5, 5].max() < 30                              # the closing card, on black
+
+
+def test_export_makes_the_folder_it_writes_into(tmp_path, ctx, videos, song):
+    slice_videos([videos["ball"]], tmp_path / "pool", count=4, width=W, height=H, seed=3)
+    pool = PoolFrames(tmp_path / "pool")
+    proj = starter_project(song, "pool")
+    eng = Engine(proj, pool.shards, analyse_file(song), {s.id: pool.length(s.id) for s in pool.shards}, pool.fps)
+    out = tmp_path / "proj" / "renders" / "out.mp4"
+    export(eng, Renderer(ctx, W, H, pool), out, start=0.0, end=1.0, fps=12)
+    assert probe(out)["video"]["width"] == W

@@ -148,3 +148,16 @@ def test_thumbnails_of_a_closed_project_are_skipped(editor, tmp_path, monkeypatc
     time.sleep(0.3)
     assert len(made) <= Editor.THUMB_THREADS                 # the rest are never made
     assert not editor._thumb_data and not editor.media_info
+
+
+def test_a_new_project_can_render_straight_away(editor, tmp_path, monkeypatch):
+    """A new project has its renders folder, so Render as... opens in a folder that is there."""
+    asked = []
+    monkeypatch.setattr("shardloom.editor.pfd.save_file", lambda title, start, *a: asked.append(start) or None)
+    d = tmp_path / "new"
+    editor.new_project(d)
+    assert (d / library.RENDERS).is_dir()
+    (d / library.RENDERS).rmdir()      # gone again, as in a project made before this was fixed
+    editor.ask("render_as")
+    assert (d / library.RENDERS).is_dir()
+    assert asked and asked[0].startswith(str(d / library.RENDERS))

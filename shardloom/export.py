@@ -47,6 +47,8 @@ class Exporter:
             if len(self.audio) < want:
                 self.audio = np.concatenate([self.audio, np.zeros((want - len(self.audio), 2), np.float32)])
             self.audio = self.audio[:want]
+        # Whoever asked for the file, its folder (a new project's renders/, say) may not be there yet.
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         self.writer = Mp4Writer(out_path, renderer.width, renderer.height, self.fps, bitrate,
                                 AUDIO_RATE if self.audio is not None else None, preset)
         self._apos = 0
